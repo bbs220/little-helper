@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Defensive Startup Diagnosis**: Automatic guard detecting legacy lowercase `addons/little_helper/` folders to alert users and prevent duplicate class conflicts.
 - **Hybrid Clean Namespacing**: Internal tool modules now use preload-only architecture to prevent polluting the user's "Create New Node" dialog, while core APIs retain clean `LittleHelper*` prefixes.
 - **Editor Command Palette Integration**: Registered Godot Command Palette shortcuts (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>) to quickly focus the dock, open settings, or check for updates.
-- **Default Demo Scene**: Added a lightweight `demo.tscn` so launching the project with <kbd>F5</kbd> runs cleanly without missing scene errors.
+- **Default Demo Scene**: Added a lightweight `addons/LittleHelper/demo/demo.tscn` so launching the project with <kbd>F5</kbd> runs cleanly without missing scene errors.
 
 ---
 
@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `LittleHelper: Open Settings`: Opens the settings overlay panel.
   - `LittleHelper: Check for Updates`: Triggers GitHub release verification.
 - **Legacy Folder Warning Guard**: Detects leftover `addons/little_helper/` directories on startup and pops up an advisory dialog.
-- **Default Main Scene**: Created `demo.tscn` and registered `run/main_scene="res://demo.tscn"` in `project.godot`.
+- **Default Main Scene**: Created `addons/LittleHelper/demo/demo.tscn` and registered `run/main_scene="res://addons/LittleHelper/demo/demo.tscn"` in `project.godot`.
 
 ### 🔧 Changed
 - **Folder Casing**: Standardized root addon folder to `addons/LittleHelper/` and release archive to `LittleHelper.zip`.

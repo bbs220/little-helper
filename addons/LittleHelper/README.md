@@ -26,10 +26,20 @@
 - **↩️ Full Undo / Redo:** Scene and resource modifications (`add_node`, `remove_node`, `instantiate_scene`, `reparent_node`, `set_node_property`, `create_resource`, `attach_script`, `connect_signal`) integrate with Godot's `EditorUndoRedoManager` (`Ctrl+Z` / `Ctrl+Y`).
 - **📚 In-Engine API Docs:** Look up real Godot 4 class methods, property signatures, and signals using the `/doc` command and `get_documentation` tool to eliminate hallucinated syntax.
 - **⚙️ Custom Instructions / Persona:** Set custom developer rules in Settings (e.g. static typing, specific architecture, 2D/3D project conventions).
+- **🔄 In-Engine 1-Click Updater:** Check GitHub Releases and download/install new addon versions directly from the Settings drawer, with automatic legacy-folder conflict detection on startup.
+- **⌨️ Editor Command Palette:** Press `Ctrl+Shift+P` inside Godot for quick actions (`LittleHelper: Focus Dock`, `LittleHelper: Open Settings`, `LittleHelper: Check for Updates`).
 - **💾 Persistent Chat Sessions:** Chat history persists automatically across editor restarts in `user://little_helper_chat_history.json`.
 - **⚡ Slash Commands:** Quick editor shortcuts with autocompletion (`/selected`, `/select`, `/tree`, `/inspect`, `/tools`, `/doc`, `/script`, `/save`, `/open`, `/remove`, `/run`, `/stop`, `/logs`, `/setting`, `/eval`, `/clear`).
 - **🔒 Secure Credentials:** API keys are stored exclusively in `user://little_helper_settings.cfg`—never in `res://` or source control.
 - **📦 Zero External Dependencies:** In-engine chat uses Godot's native `HTTPRequest`. The MCP bridge uses standard Node.js built-ins (`net`, `readline`). No `npm install` or third-party packages required.
+
+---
+
+## 📸 Preview
+
+| Slash Commands & Chat Dock | Context Mentions (`@`) | Settings & 1-Click Updater |
+| :---: | :---: | :---: |
+| ![LittleHelper Chat & Commands](https://raw.githubusercontent.com/bbs220/little-helper/main/images/commands.webp) | ![LittleHelper Context Mentions](https://raw.githubusercontent.com/bbs220/little-helper/main/images/actions.webp) | ![LittleHelper Settings & Updater](https://raw.githubusercontent.com/bbs220/little-helper/main/images/settings.webp) |
 
 ---
 
@@ -146,6 +156,14 @@ Type `/` in the prompt input to open the command autocomplete menu:
 | `/setting` | `/setting <name_or_prefix> [value]` | Get, set, or search ProjectSettings (`project.godot`) |
 | `/eval` | `/eval <code>` | Evaluate a GDScript expression or code block |
 | `/clear` | `/clear` | Clear conversation history |
+
+### Editor Command Palette (`Ctrl+Shift+P`)
+
+Open Godot's Command Palette and type `LittleHelper` to trigger quick editor actions from anywhere:
+
+- **`LittleHelper: Focus Dock`** — Switches to the LittleHelper dock tab and focuses the prompt bar.
+- **`LittleHelper: Open Settings`** — Opens the LittleHelper Settings drawer.
+- **`LittleHelper: Check for Updates`** — Opens Settings and checks GitHub Releases for updates.
 
 ---
 

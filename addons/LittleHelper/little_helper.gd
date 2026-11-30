@@ -148,20 +148,34 @@ func _unregister_command_palette() -> void:
 	cp.remove_command("little_helper/check_updates")
 
 
+func _focus_dock_tab() -> void:
+	if not is_instance_valid(dock_instance):
+		return
+	var parent := dock_instance.get_parent()
+	if parent is TabContainer:
+		var tab_idx: int = parent.get_tab_idx_from_control(dock_instance)
+		if tab_idx != -1:
+			parent.current_tab = tab_idx
+
+
 func _cmd_focus_dock() -> void:
 	if is_instance_valid(dock_instance):
-		var prompt: LineEdit = dock_instance.get_node_or_null("%PromptInput")
+		_focus_dock_tab()
+		var prompt: LineEdit = dock_instance.get_node_or_null("VBoxContainer/InputBox/PromptInput")
 		if prompt:
-			prompt.grab_focus()
+			prompt.call_deferred("grab_focus")
 
 
 func _cmd_open_settings() -> void:
-	if is_instance_valid(dock_instance) and dock_instance.has_method("_open_settings"):
-		dock_instance._open_settings()
+	if is_instance_valid(dock_instance):
+		_focus_dock_tab()
+		if dock_instance.has_method("_open_settings"):
+			dock_instance._open_settings()
 
 
 func _cmd_check_updates() -> void:
 	if is_instance_valid(dock_instance):
+		_focus_dock_tab()
 		if dock_instance.has_method("_open_settings"):
 			dock_instance._open_settings()
 		if dock_instance.has_method("_on_check_updates_pressed"):
