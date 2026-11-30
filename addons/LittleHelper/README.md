@@ -81,10 +81,10 @@ Your API keys and chat history are stored in `user://` (outside the project dire
 
 ## 🛠️ Operating Modes
 
-Open the **Settings drawer** (gear icon in the top header) to choose your operating mode:
+Open the **Settings drawer** (gear icon in the top header) to choose between **In-Engine Chat** and **External Agent (MCP Bridge)**:
 
-### Mode 1: In-Engine Chat
-Chat directly with an AI assistant inside the dock.
+### 1. In-Engine AI Chat
+Chat directly with an AI assistant inside the dock (keeps the external MCP bridge server stopped).
 - **Supported Providers:**
   - **OpenAI:** `gpt-4o`, `gpt-4o-mini`, etc.
   - **Anthropic Claude:** `claude-3-5-sonnet-20241022`, etc.
@@ -93,8 +93,8 @@ Chat directly with an AI assistant inside the dock.
   - **Ollama (Local Offline):** `llama3`, `mistral`, `qwen2.5-coder`, etc.
   - **Custom Endpoint:** Any OpenAI-compatible server (LM Studio, LocalAI, vLLM, OpenRouter).
 
-### Mode 2: External Agent (MCP Bridge)
-Turn your Godot editor into an MCP server. External AI coding assistants can inspect and modify your project live while you work.
+### 2. External Agent (MCP Bridge)
+Starts the local TCP MCP server so external AI coding assistants can inspect and modify your project live while you work.
 
 Add the following to your agent's MCP configuration (`mcp_config.json` or `claude_desktop_config.json`):
 
@@ -114,9 +114,6 @@ Add the following to your agent's MCP configuration (`mcp_config.json` or `claud
 }
 ```
 *(Tip: You can click the **"Copy MCP Config"** button inside the LittleHelper settings drawer to copy your project's exact absolute path snippet).*
-
-### Mode 3: Dual Mode
-Both In-Engine Chat and the External MCP Bridge run concurrently.
 
 ---
 

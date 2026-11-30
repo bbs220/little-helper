@@ -31,7 +31,6 @@ signal settings_saved
 @onready var temp_slider: HSlider = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection/TempSlider
 
 @onready var mcp_section: VBoxContainer = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection
-@onready var mcp_enable_check: CheckBox = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/McpEnableCheck
 @onready var mcp_port_input: LineEdit = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/McpPortBox/McpPortInput
 @onready var mcp_snippet: TextEdit = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/McpSnippet
 @onready var copy_config_button: Button = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/CopyConfigButton
@@ -255,8 +254,6 @@ func _ready() -> void:
 		copy_config_button.pressed.connect(_on_copy_mcp_config_pressed)
 	if not mcp_port_input.text_changed.is_connected(_on_mcp_port_changed):
 		mcp_port_input.text_changed.connect(_on_mcp_port_changed)
-	if not mcp_enable_check.toggled.is_connected(_on_mcp_enable_toggled):
-		mcp_enable_check.toggled.connect(_on_mcp_enable_toggled)
 	if not save_settings_button.pressed.is_connected(_on_save_settings_pressed):
 		save_settings_button.pressed.connect(_on_save_settings_pressed)
 	if not resized.is_connected(_on_dock_resized):
@@ -403,6 +400,8 @@ func _load_settings() -> void:
 	var err := config.load(SETTINGS_FILE_PATH)
 	if err == OK:
 		var mode: int = int(config.get_value("general", "mode", 0))
+		if mode != 0 and mode != 1:
+			mode = 0 # Migrate legacy Dual Mode -> In-Engine Chat
 		mode_option.selected = mode
 		_on_mode_selected(mode)
 		
@@ -421,11 +420,9 @@ func _load_settings() -> void:
 		if is_instance_valid(custom_instructions_edit):
 			custom_instructions_edit.text = str(config.get_value("llm", "custom_instructions", ""))
 		
-		var b_enabled: bool = bool(config.get_value("bridge", "enabled", true))
-		mcp_enable_check.button_pressed = b_enabled
 		var b_port: int = int(config.get_value("bridge", "port", 9099))
 		mcp_port_input.text = str(b_port)
-		_update_mcp_status()
+		_update_mcp_snippet()
 	else:
 		mode_option.selected = 0
 		_on_mode_selected(0)
@@ -433,37 +430,26 @@ func _load_settings() -> void:
 		_on_provider_selected(0, true)
 		if is_instance_valid(thinking_level_option):
 			thinking_level_option.selected = 0
-		mcp_enable_check.button_pressed = true
 		mcp_port_input.text = "9099"
-		_update_mcp_status()
+		_update_mcp_snippet()
 
 
 func _on_mode_selected(idx: int) -> void:
-	match idx:
-		0: # In-Engine Chat
-			direct_ai_section.visible = true
-			mcp_section.visible = false
-			prompt_input.placeholder_text = "Ask anything, @ to mention, / for actions"
-		1: # External Agent (MCP Bridge)
-			direct_ai_section.visible = false
-			mcp_section.visible = true
-			prompt_input.placeholder_text = "Running as MCP server (use /help for tools)..."
-			_update_mcp_status()
-		2: # Dual Mode
-			direct_ai_section.visible = true
-			mcp_section.visible = true
-			prompt_input.placeholder_text = "Ask anything, @ to mention, / for actions"
-			_update_mcp_status()
+	var is_mcp := (idx == 1)
+	if is_instance_valid(direct_ai_section):
+		direct_ai_section.visible = not is_mcp
+	if is_instance_valid(mcp_section):
+		mcp_section.visible = is_mcp
+	if is_instance_valid(prompt_input):
+		prompt_input.placeholder_text = "Running as MCP server (use /help for tools)..." if is_mcp else "Ask anything, @ to mention, / for actions"
 	if is_instance_valid(_usage_stats_button):
-		_usage_stats_button.visible = (idx != 1)
+		_usage_stats_button.visible = not is_mcp
+	if is_mcp:
+		_update_mcp_snippet()
 
 
 func _on_mcp_port_changed(_new_text: String) -> void:
 	_update_mcp_snippet()
-
-
-func _on_mcp_enable_toggled(_toggled_on: bool) -> void:
-	_update_mcp_status()
 
 
 func _update_mcp_snippet() -> void:
@@ -485,10 +471,6 @@ func _update_mcp_snippet() -> void:
 		}
 	}
 	mcp_snippet.text = JSON.stringify(snippet, "  ")
-
-
-func _update_mcp_status() -> void:
-	_update_mcp_snippet()
 
 
 func _on_copy_mcp_config_pressed() -> void:
@@ -516,7 +498,7 @@ func _on_save_settings_pressed() -> void:
 	if is_instance_valid(custom_instructions_edit):
 		config.set_value("llm", "custom_instructions", custom_instructions_edit.text.strip_edges())
 	
-	config.set_value("bridge", "enabled", mcp_enable_check.button_pressed)
+	config.set_value("bridge", "enabled", mode_option.selected == 1)
 	config.set_value("bridge", "port", int(mcp_port_input.text.strip_edges()))
 	
 	var err := config.save(SETTINGS_FILE_PATH)
@@ -554,7 +536,7 @@ func _open_settings() -> void:
 	if _settings_tween and _settings_tween.is_valid():
 		_settings_tween.kill()
 	
-	_update_mcp_status()
+	_update_mcp_snippet()
 	
 	var dock_size := size
 	if dock_size.x <= 0.0 or dock_size.y <= 0.0:
@@ -1058,8 +1040,12 @@ func _on_prompt_submitted(text: String) -> void:
 		lines.append("\n[color=#888888]Tip: Press [b]Tab[/b] to autocomplete slash commands.[/color]")
 		
 		var cur_mode := mode_option.selected if is_instance_valid(mode_option) else 0
-		var mode_name := mode_option.get_item_text(cur_mode) if is_instance_valid(mode_option) else "In-Engine"
-		lines.append("\n[b]Mode:[/b] %s" % mode_name)
+		var mode_name := mode_option.get_item_text(cur_mode) if is_instance_valid(mode_option) and cur_mode >= 0 else "In-Engine Chat"
+		if cur_mode == 1:
+			var port_txt := mcp_port_input.text.strip_edges() if is_instance_valid(mcp_port_input) else "9099"
+			lines.append("\n[b]Mode:[/b] %s (port %s)" % [mode_name, port_txt])
+		else:
+			lines.append("\n[b]Mode:[/b] %s" % mode_name)
 		
 		_append_message("LittleHelper", "\n".join(lines))
 		return
@@ -1230,7 +1216,7 @@ func _on_prompt_submitted(text: String) -> void:
 		return
 	
 	# If in External Agent (MCP Bridge) mode:
-	if mode_option.selected == 1:
+	if is_instance_valid(mode_option) and mode_option.selected == 1:
 		_append_message("LittleHelper", "LittleHelper is set to [b]External Agent (MCP Bridge)[/b] mode.\n\n• Talk to your agent in your IDE (Antigravity, Cursor, Claude Desktop) to inspect & modify Godot live.\n• To chat directly in this dock using an API key or local Ollama, open Settings (gear icon) and select [b]In-Engine Chat[/b].")
 		return
 	

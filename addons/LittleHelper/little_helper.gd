@@ -96,13 +96,13 @@ func _unmount_dock() -> void:
 func _start_bridge_server() -> void:
 	var cfg := ConfigFile.new()
 	var err := cfg.load("user://little_helper_settings.cfg")
-	var enabled := true
+	var mode := 0
 	var port := 9099
 	if err == OK:
-		enabled = bool(cfg.get_value("bridge", "enabled", true))
+		mode = int(cfg.get_value("general", "mode", 0))
 		port = int(cfg.get_value("bridge", "port", 9099))
 	
-	if not enabled:
+	if mode != 1:
 		_stop_bridge_server()
 		return
 	
