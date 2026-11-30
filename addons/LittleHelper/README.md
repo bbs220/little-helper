@@ -27,6 +27,8 @@
 - **📚 In-Engine API Docs:** Look up real Godot 4 class methods, property signatures, and signals using the `/doc` command and `get_documentation` tool to eliminate hallucinated syntax.
 - **⚙️ Custom Instructions / Persona:** Set custom developer rules in Settings (e.g. static typing, specific architecture, 2D/3D project conventions).
 - **🔄 In-Engine 1-Click Updater:** Check GitHub Releases and download/install new addon versions directly from the Settings drawer, with automatic legacy-folder conflict detection on startup.
+- **📊 Session Token Usage Stats:** Track normalized per-turn and cumulative session token usage across all providers plus active chat history context estimates from the dock header.
+- **🧠 Thinking / Reasoning Level:** Configure reasoning effort (`Default`, `Off / Minimal`, `Low`, `Medium`, `High`) in Settings for Gemini, OpenAI reasoning models, Claude, and Ollama.
 - **⌨️ Editor Command Palette:** Press `Ctrl+Shift+P` inside Godot for quick actions (`LittleHelper: Focus Dock`, `LittleHelper: Open Settings`, `LittleHelper: Check for Updates`).
 - **💾 Persistent Chat Sessions:** Chat history persists automatically across editor restarts in `user://little_helper_chat_history.json`.
 - **⚡ Slash Commands:** Quick editor shortcuts with autocompletion (`/selected`, `/select`, `/tree`, `/inspect`, `/tools`, `/doc`, `/script`, `/save`, `/open`, `/remove`, `/run`, `/stop`, `/logs`, `/setting`, `/eval`, `/clear`).
@@ -213,6 +215,7 @@ addons/LittleHelper/
 ├── LICENSE.txt                 # MIT License
 ├── README.md                   # Plugin documentation
 ├── demo/
+│   ├── demo.gd                 # Demo scene icon loader script
 │   └── demo.tscn               # Standalone test/welcome scene (F5)
 ├── bridge/
 │   └── mcp_bridge.js           # Lightweight Node.js stdio MCP bridge

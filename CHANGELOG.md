@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.0] - 2026-11-17
 
 ### 🚀 Highlights
+- **Session Token Usage Stats**: Track normalized per-turn and cumulative session token usage across OpenAI, Anthropic, Gemini, DeepSeek, Ollama, and Custom endpoints, plus active chat history token estimates directly from the dock header.
+- **Thinking / Reasoning Level Dropdown**: Added a `Thinking / Reasoning Level` selector (`Default`, `Off / Minimal`, `Low`, `Medium`, `High`) in Settings mapped to Gemini (`thinkingConfig`), OpenAI reasoning models (`reasoning_effort`), Anthropic extended thinking, and Ollama (`think`).
 - **In-Engine 1-Click Updater**: Check for updates and download/extract the latest release directly inside the dock Settings drawer via Godot 4's native `ZIPReader`.
 - **PascalCase Addon Restructure**: Renamed addon root directory to `addons/LittleHelper/` following Godot's standard addon naming convention.
 - **Defensive Startup Diagnosis**: Automatic guard detecting legacy lowercase `addons/little_helper/` folders to alert users and prevent duplicate class conflicts.

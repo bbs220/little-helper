@@ -57,6 +57,7 @@ const TERMINAL_SVG := ICONS_DIR + "terminal.svg"
 const FOLDER_SVG := ICONS_DIR + "folder.svg"
 const BOLT_SVG := ICONS_DIR + "bolt.svg"
 const COPY_SVG := ICONS_DIR + "copy.svg"
+const CHART_SVG := ICONS_DIR + "chart.svg"
 const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
 const INITIAL_GREETING := "Hi! Ask me anything, use [color=#66ccff][b]@[/b][/color] to attach editor context (@script, @node, @tree), or [color=#eebb44][b]/[/b][/color] for actions.\nClick [b]+[/b] to attach files or resources."
 const LLMClient = preload("res://addons/LittleHelper/src/agent/llm_client.gd")
@@ -192,6 +193,7 @@ var _llm_client: Node = null
 
 var _attach_popup: PopupMenu = null
 var _file_dialog: FileDialog = null
+var thinking_level_option: OptionButton = null
 var custom_instructions_edit: TextEdit = null
 var _code_blocks: Array[String] = []
 
@@ -205,6 +207,10 @@ var _update_action_btn: Button = null
 var _update_progress: ProgressBar = null
 var _pending_update_url: String = ""
 var _pending_update_tag: String = ""
+
+# Session Token Usage Stats
+var _usage_stats_button: Button = null
+var _usage_popup: PopupMenu = null
 
 func _ready() -> void:
 	status_icon.custom_minimum_size = Vector2(16, 16)
@@ -265,6 +271,7 @@ func _ready() -> void:
 	_setup_provider_options()
 	_setup_custom_instructions_ui()
 	_setup_updates_ui()
+	_setup_usage_stats_ui()
 	_setup_attach_popup()
 	_load_settings()
 	
@@ -277,8 +284,10 @@ func _ready() -> void:
 		_llm_client.response_received.connect(_on_llm_response)
 		_llm_client.request_failed.connect(_on_llm_error)
 		_llm_client.status_changed.connect(_on_llm_status_changed)
+		_llm_client.usage_updated.connect(_on_llm_usage_updated)
 	
 	_restore_chat_history()
+	_refresh_usage_display()
 
 
 func _notification(what: int) -> void:
@@ -407,6 +416,8 @@ func _load_settings() -> void:
 		temp_slider.value = t_val
 		temp_label.text = "Temperature: %.2f" % t_val
 		
+		if is_instance_valid(thinking_level_option):
+			thinking_level_option.selected = clampi(int(config.get_value("llm", "thinking_level", 0)), 0, thinking_level_option.item_count - 1)
 		if is_instance_valid(custom_instructions_edit):
 			custom_instructions_edit.text = str(config.get_value("llm", "custom_instructions", ""))
 		
@@ -420,6 +431,8 @@ func _load_settings() -> void:
 		_on_mode_selected(0)
 		provider_option.selected = 0
 		_on_provider_selected(0, true)
+		if is_instance_valid(thinking_level_option):
+			thinking_level_option.selected = 0
 		mcp_enable_check.button_pressed = true
 		mcp_port_input.text = "9099"
 		_update_mcp_status()
@@ -441,6 +454,8 @@ func _on_mode_selected(idx: int) -> void:
 			mcp_section.visible = true
 			prompt_input.placeholder_text = "Ask anything, @ to mention, / for actions"
 			_update_mcp_status()
+	if is_instance_valid(_usage_stats_button):
+		_usage_stats_button.visible = (idx != 1)
 
 
 func _on_mcp_port_changed(_new_text: String) -> void:
@@ -496,6 +511,8 @@ func _on_save_settings_pressed() -> void:
 	config.set_value("llm", "api_key", api_key_input.text.strip_edges())
 	config.set_value("llm", "endpoint", endpoint_input.text.strip_edges())
 	config.set_value("llm", "temperature", temp_slider.value)
+	if is_instance_valid(thinking_level_option):
+		config.set_value("llm", "thinking_level", thinking_level_option.selected)
 	if is_instance_valid(custom_instructions_edit):
 		config.set_value("llm", "custom_instructions", custom_instructions_edit.text.strip_edges())
 	
@@ -638,6 +655,12 @@ func _update_button_icons() -> void:
 		elif Engine.is_editor_hint() and has_theme_icon("Close", "EditorIcons"):
 			close_settings_button.icon = get_theme_icon("Close", "EditorIcons")
 			close_settings_button.text = ""
+
+	# Usage stats icon
+	if is_instance_valid(_usage_stats_button):
+		var chart_icon := _get_svg_icon(CHART_SVG, 14)
+		if chart_icon:
+			_usage_stats_button.icon = chart_icon
 
 
 func _get_svg_icon(path: String, target_size: int = 16) -> Texture2D:
@@ -1248,6 +1271,7 @@ func _on_clear_pressed() -> void:
 	if _llm_client:
 		_llm_client.clear_history()
 	_show_greeting()
+	_refresh_usage_display()
 
 
 func _append_message(sender: String, message: String) -> void:
@@ -1468,6 +1492,19 @@ func _on_file_selected_to_attach(path: String) -> void:
 func _setup_custom_instructions_ui() -> void:
 	if not is_instance_valid(direct_ai_section):
 		return
+	var think_label := Label.new()
+	think_label.text = "Thinking / Reasoning Level:"
+	direct_ai_section.add_child(think_label)
+	
+	thinking_level_option = OptionButton.new()
+	thinking_level_option.add_item("Default (Model Auto)", 0)
+	thinking_level_option.add_item("Off / Minimal", 1)
+	thinking_level_option.add_item("Low", 2)
+	thinking_level_option.add_item("Medium", 3)
+	thinking_level_option.add_item("High", 4)
+	thinking_level_option.tooltip_text = "Controls reasoning budget / effort on supported models (Gemini, OpenAI o-series/GPT-5, Claude, Ollama)"
+	direct_ai_section.add_child(thinking_level_option)
+	
 	var label := Label.new()
 	label.text = "Custom Instructions / Project Persona:"
 	direct_ai_section.add_child(label)
@@ -1842,4 +1879,106 @@ func _gather_prompt_context(prompt_text: String) -> String:
 	if parts.is_empty():
 		return ""
 	return "\n\n[Active Editor Context]\n" + "\n\n".join(parts)
+
+
+func _setup_usage_stats_ui() -> void:
+	var header_box: HBoxContainer = $VBoxContainer/HeaderBox
+	if not is_instance_valid(header_box):
+		return
+	
+	_usage_stats_button = Button.new()
+	_usage_stats_button.name = "UsageStatsButton"
+	_usage_stats_button.flat = true
+	_usage_stats_button.text = "0 tok"
+	_usage_stats_button.tooltip_text = "View token consumption & chat context stats"
+	_usage_stats_button.add_theme_color_override("font_color", Color(0.65, 0.85, 0.75))
+	_usage_stats_button.pressed.connect(_on_usage_stats_pressed)
+	header_box.add_child(_usage_stats_button)
+	if is_instance_valid(clear_button):
+		header_box.move_child(_usage_stats_button, clear_button.get_index())
+	
+	_usage_popup = PopupMenu.new()
+	_usage_popup.name = "UsageStatsPopup"
+	_usage_popup.id_pressed.connect(_on_usage_popup_id_pressed)
+	add_child(_usage_popup)
+
+
+func _format_token_count(count: int) -> String:
+	if count >= 1000000:
+		return "%.1fM" % (float(count) / 1000000.0)
+	if count >= 1000:
+		return "%.1fk" % (float(count) / 1000.0)
+	return str(count)
+
+
+func _refresh_usage_display() -> void:
+	if not is_instance_valid(_usage_stats_button):
+		return
+	if not is_instance_valid(_llm_client):
+		_usage_stats_button.text = "0 tok"
+		return
+	var sess: Dictionary = _llm_client.get_session_usage()
+	var last: Dictionary = _llm_client.get_last_usage()
+	var ctx: Dictionary = _llm_client.get_context_stats()
+	var sess_total := int(sess.get("total_tokens", 0))
+	_usage_stats_button.text = "%s tok" % _format_token_count(sess_total)
+	_usage_stats_button.tooltip_text = "Session: %d tok (%d reqs)\nLast Turn: %d in / %d out\nHistory: %d/%d msgs (~%d est. tok)" % [
+		sess_total,
+		int(sess.get("requests", 0)),
+		int(last.get("prompt_tokens", 0)),
+		int(last.get("completion_tokens", 0)),
+		int(ctx.get("messages", 0)),
+		int(ctx.get("max_messages", 10)),
+		int(ctx.get("est_tokens", 0))
+	]
+
+
+func _on_llm_usage_updated(_last_usage: Dictionary, _session_usage: Dictionary) -> void:
+	_refresh_usage_display()
+
+
+func _popup_below_button(popup: PopupMenu, btn: Button, align_right: bool = false) -> void:
+	popup.reset_size()
+	var screen_pos: Vector2 = btn.get_screen_position()
+	var px := int(screen_pos.x + btn.size.x) - popup.size.x if align_right else int(screen_pos.x)
+	var py := int(screen_pos.y + btn.size.y) + 4
+	popup.popup(Rect2i(Vector2i(px, py), Vector2i.ZERO))
+
+
+func _on_usage_stats_pressed() -> void:
+	if not is_instance_valid(_usage_popup) or not is_instance_valid(_usage_stats_button):
+		return
+	_usage_popup.clear()
+	
+	var p_name := provider_option.get_item_text(provider_option.selected) if is_instance_valid(provider_option) and provider_option.selected >= 0 else "Provider"
+	var m_name := model_input.text.strip_edges() if is_instance_valid(model_input) else ""
+	var last: Dictionary = _llm_client.get_last_usage() if is_instance_valid(_llm_client) else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+	var sess: Dictionary = _llm_client.get_session_usage() if is_instance_valid(_llm_client) else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
+	var ctx: Dictionary = _llm_client.get_context_stats() if is_instance_valid(_llm_client) else {"messages": 0, "max_messages": 10, "est_tokens": 0}
+	
+	_usage_popup.add_item("Active: %s (%s)" % [m_name, p_name], 0)
+	_usage_popup.add_item("Last Turn: %d in / %d out (%d total)" % [int(last.get("prompt_tokens", 0)), int(last.get("completion_tokens", 0)), int(last.get("total_tokens", 0))], 1)
+	_usage_popup.add_item("Session Total: %d tok (%d requests)" % [int(sess.get("total_tokens", 0)), int(sess.get("requests", 0))], 2)
+	_usage_popup.add_item("Chat History: %d/%d msgs (~%d est. tok)" % [int(ctx.get("messages", 0)), int(ctx.get("max_messages", 10)), int(ctx.get("est_tokens", 0))], 3)
+	_usage_popup.add_separator()
+	_usage_popup.add_item("Copy Usage Summary", 100)
+	var copy_ic := _get_svg_icon(COPY_SVG, 14)
+	if copy_ic:
+		_usage_popup.set_item_icon(_usage_popup.get_item_count() - 1, copy_ic)
+	_usage_popup.add_item("Reset Session Stats", 101)
+	var trash_ic := _get_svg_icon(TRASH_SVG, 14)
+	if trash_ic:
+		_usage_popup.set_item_icon(_usage_popup.get_item_count() - 1, trash_ic)
+	
+	_popup_below_button(_usage_popup, _usage_stats_button, true)
+
+
+func _on_usage_popup_id_pressed(id: int) -> void:
+	if id == 100:
+		DisplayServer.clipboard_set(_usage_stats_button.tooltip_text if is_instance_valid(_usage_stats_button) else "")
+	elif id == 101:
+		if is_instance_valid(_llm_client):
+			_llm_client.reset_session_usage()
+		_refresh_usage_display()
+
 
