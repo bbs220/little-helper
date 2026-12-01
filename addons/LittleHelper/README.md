@@ -219,7 +219,8 @@ addons/LittleHelper/
 ├── src/
 │   ├── core/
 │   │   ├── tool_registry.gd    # Central tool dispatcher & aggregator
-│   │   └── bridge_server.gd    # Localhost TCP JSON-RPC bridge server
+│   │   ├── bridge_server.gd    # Localhost TCP JSON-RPC bridge server
+│   │   └── plugin_updater.gd   # In-engine GitHub release checker & ZIP updater
 │   ├── tools/
 │   │   ├── tool_utils.gd       # Shared engine utilities & variant sanitizing
 │   │   ├── scene_tools.gd      # Scene hierarchy inspection & selection
@@ -229,8 +230,11 @@ addons/LittleHelper/
 │   ├── agent/
 │   │   └── llm_client.gd       # Native HTTPRequest multi-provider LLM client
 │   └── ui/
-│       ├── little_helper_dock.gd   # Dock controller & slash command handling
-│       └── little_helper_dock.tscn # Dock user interface & settings panel
+│       ├── little_helper_dock.gd   # Main dock controller & chat stream
+│       ├── little_helper_dock.tscn # Dock user interface & settings panel
+│       ├── dock_settings.gd        # Settings drawer persistence & provider presets
+│       ├── slash_commands.gd       # Slash command router & @context collector
+│       └── icon_loader.gd          # SVG icon rasterizer, cache & theme icons
 └── icons/                      # Custom vector UI icons
 ```
 

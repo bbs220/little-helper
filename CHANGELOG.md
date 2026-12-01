@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Default Main Scene**: Created `addons/LittleHelper/demo/demo.tscn` and registered `run/main_scene="res://addons/LittleHelper/demo/demo.tscn"` in `project.godot`.
 
 ### 🔧 Changed
+- **Modular Dock Architecture**: Split `little_helper_dock.gd` into focused, single-purpose modules (`icon_loader.gd`, `plugin_updater.gd`, `slash_commands.gd`, `dock_settings.gd`) so every script stays compact and easy to maintain.
 - **Folder Casing**: Standardized root addon folder to `addons/LittleHelper/` and release archive to `LittleHelper.zip`.
 - **Namespace Cleanliness**: Removed global `class_name` definitions from internal scripts (`scene_tools.gd`, `node_tools.gd`, `project_tools.gd`, `code_tools.gd`, `tool_utils.gd`) to keep the user's project namespace 100% clean.
 - **Settings Typography**: Removed hardcoded small font overrides in settings drawer so custom instructions and updater elements scale naturally with Godot's editor theme and HiDPI displays.
