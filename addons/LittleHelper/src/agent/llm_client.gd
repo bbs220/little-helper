@@ -13,6 +13,7 @@ const HISTORY_FILE_PATH := "user://little_helper_chat_history.json"
 var _http_request: HTTPRequest = null
 var _history: Array[Dictionary] = [] # Array of {"role": "user"|"assistant", "content": "..."}
 var _current_provider: int = 0
+var _cancelled: bool = false
 var _last_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 var _session_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
 
@@ -85,6 +86,7 @@ func send_chat(user_prompt: String) -> void:
 		request_failed.emit("No API key configured for %s. Click the Settings gear icon to set your API key." % p_name)
 		return
 	
+	_cancelled = false
 	status_changed.emit(true, "Thinking...")
 	
 	# Append to history
@@ -200,8 +202,18 @@ func send_chat(user_prompt: String) -> void:
 		request_failed.emit("Failed to send HTTP request (error code %d). Check network/endpoint." % err)
 
 
+func cancel_request() -> void:
+	_cancelled = true
+	if is_instance_valid(_http_request):
+		_http_request.cancel_request()
+	status_changed.emit(false, "")
+
+
 func _on_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	status_changed.emit(false, "")
+	if _cancelled:
+		_cancelled = false
+		return
 	
 	if result != HTTPRequest.RESULT_SUCCESS:
 		var err_str := "HTTP request failed (result %d)." % result

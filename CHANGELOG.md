@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.0] - Unreleased
 
+### ✨ Added
+- **Multi-Line Prompt Box & Request Cancel**: Upgraded the dock prompt input to an auto-expanding multi-line `TextEdit` (`Enter` to send, `Shift+Enter` for newline) and turned `Send` into a `Stop` button while requests are active.
+
 ### 🔧 Changed
+- **Clean-Replace Auto-Updater**: `plugin_updater.gd` now validates ZIP contents before extraction and prunes obsolete/deleted files and empty directories inside `addons/LittleHelper/` (preserving active `.uid`/`.import` sidecars).
 - **Version & Metadata Sync**: Bumped version to `1.3.0` and made `demo.gd` and `mcp_bridge.js` read the version dynamically from `plugin.cfg` so release metadata stays in sync automatically.
 
 ---

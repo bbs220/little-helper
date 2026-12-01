@@ -173,19 +173,24 @@ metadata/_edit_lock_ = true
 
 [node name="AttachButton" type="Button" parent="VBoxContainer/InputBox" unique_id=1628394012]
 layout_mode = 2
+size_flags_vertical = 8
 tooltip_text = "Attach Context or Actions (@ / /)"
 text = "+"
 flat = true
 metadata/_edit_lock_ = true
 
-[node name="PromptInput" type="LineEdit" parent="VBoxContainer/InputBox" unique_id=872028880]
+[node name="PromptInput" type="TextEdit" parent="VBoxContainer/InputBox" unique_id=872028880]
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
-placeholder_text = "Ask anything, @ to mention, / for actions"
+placeholder_text = "Ask anything, @ to mention, / for actions (Shift+Enter for newline)"
+wrap_mode = 1
+scroll_fit_content_height = true
 metadata/_edit_lock_ = true
 
 [node name="SendButton" type="Button" parent="VBoxContainer/InputBox" unique_id=1450366983]
 layout_mode = 2
+size_flags_vertical = 8
 text = "Send"
 icon = SubResource("ImageTexture_jias5")
 metadata/_edit_lock_ = true

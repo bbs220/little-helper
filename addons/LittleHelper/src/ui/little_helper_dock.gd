@@ -14,7 +14,7 @@ extends MarginContainer
 @onready var autocomplete_list: ItemList = $VBoxContainer/AutocompleteBox/AutocompleteList
 @onready var input_box: HBoxContainer = $VBoxContainer/InputBox
 @onready var attach_button: Button = $VBoxContainer/InputBox/AttachButton
-@onready var prompt_input: LineEdit = $VBoxContainer/InputBox/PromptInput
+@onready var prompt_input: TextEdit = $VBoxContainer/InputBox/PromptInput
 @onready var send_button: Button = $VBoxContainer/InputBox/SendButton
 
 signal settings_saved
@@ -111,7 +111,6 @@ func _connect_signals() -> void:
 	chat_history.meta_clicked.connect(_on_chat_meta_clicked)
 	attach_button.pressed.connect(_on_attach_button_pressed)
 	send_button.pressed.connect(_on_send_pressed)
-	prompt_input.text_submitted.connect(_on_prompt_submitted)
 	prompt_input.text_changed.connect(_on_prompt_text_changed)
 	prompt_input.gui_input.connect(_on_prompt_gui_input)
 	autocomplete_list.item_clicked.connect(_on_autocomplete_item_clicked)
@@ -203,7 +202,7 @@ func _apply_panel_style() -> void:
 func _update_button_icons() -> void:
 	_assign_button_icon(settings_button, IconLoader.SETTINGS_SVG, "Tools", 16)
 	_assign_button_icon(clear_button, IconLoader.TRASH_SVG, "Remove", 16)
-	_assign_button_icon(send_button, IconLoader.SEND_SVG, "ArrowUp", 16)
+	_update_send_button_state()
 	if is_instance_valid(attach_button):
 		_assign_button_icon(attach_button, IconLoader.PLUS_SVG, "Add", 16)
 		attach_button.text = "" if attach_button.icon else "+"
@@ -226,6 +225,22 @@ func _assign_button_icon(btn: Button, svg_path: String, fallback_theme: String, 
 		btn.icon = get_theme_icon(fallback_theme, "EditorIcons")
 
 
+func _update_send_button_state() -> void:
+	if not is_instance_valid(send_button):
+		return
+	if _is_busy:
+		send_button.text = "Stop"
+		send_button.tooltip_text = "Cancel active request"
+		if Engine.is_editor_hint() and has_theme_icon("Stop", "EditorIcons"):
+			send_button.icon = get_theme_icon("Stop", "EditorIcons")
+		else:
+			send_button.icon = _get_svg_icon(IconLoader.CROSS_SVG, 16)
+	else:
+		send_button.text = "Send"
+		send_button.tooltip_text = "Send message (Enter)"
+		_assign_button_icon(send_button, IconLoader.SEND_SVG, "ArrowUp", 16)
+
+
 func set_idle() -> void:
 	_is_busy = false
 	if _spin_tween and _spin_tween.is_valid():
@@ -238,6 +253,7 @@ func set_idle() -> void:
 	if is_instance_valid(status_label):
 		status_label.visible = false
 		status_label.text = ""
+	_update_send_button_state()
 
 
 func set_busy(message: String = "Thinking...") -> void:
@@ -260,6 +276,7 @@ func set_busy(message: String = "Thinking...") -> void:
 		status_label.tooltip_text = message
 		status_label.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75, 1.0))
 		status_label.visible = not message.is_empty()
+	_update_send_button_state()
 
 
 func set_error(message: String = "Error") -> void:
@@ -279,19 +296,59 @@ func set_error(message: String = "Error") -> void:
 		status_label.tooltip_text = message
 		status_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45, 1.0))
 		status_label.visible = not message.is_empty()
+	_update_send_button_state()
 
 
-func _on_prompt_text_changed(new_text: String) -> void:
-	_update_autocomplete(new_text)
+func _on_prompt_text_changed() -> void:
+	_update_prompt_height()
+	_update_autocomplete()
 
 
-func _update_autocomplete(text: String) -> void:
-	var caret := prompt_input.caret_column
-	var text_before_caret := text.substr(0, caret)
-	var last_space := text_before_caret.rfind(" ")
-	var current_word := text_before_caret.substr(last_space + 1)
+func _update_prompt_height() -> void:
+	if not is_instance_valid(prompt_input):
+		return
+	var line_count := prompt_input.get_total_visible_line_count()
+	if line_count > 5:
+		prompt_input.scroll_fit_content_height = false
+		prompt_input.custom_minimum_size.y = 112.0
+	else:
+		prompt_input.scroll_fit_content_height = true
+		prompt_input.custom_minimum_size.y = 34.0
+
+
+func _get_caret_offset() -> int:
+	var line := prompt_input.get_caret_line()
+	var col := prompt_input.get_caret_column()
+	var offset := 0
+	for i in range(line):
+		offset += prompt_input.get_line(i).length() + 1
+	return offset + col
+
+
+func _set_caret_offset(offset: int) -> void:
+	var remaining := maxi(offset, 0)
+	var line_count := prompt_input.get_line_count()
+	for i in range(line_count):
+		var line_len := prompt_input.get_line(i).length()
+		if remaining <= line_len or i == line_count - 1:
+			prompt_input.set_caret_line(i)
+			prompt_input.set_caret_column(mini(remaining, line_len))
+			return
+		remaining -= line_len + 1
+
+
+func _find_last_whitespace(s: String) -> int:
+	return maxi(s.rfind(" "), maxi(s.rfind("\n"), s.rfind("\t")))
+
+
+func _update_autocomplete(text: String = "") -> void:
+	var raw_text := prompt_input.text if text.is_empty() else text
+	var caret := _get_caret_offset() if text.is_empty() else text.length()
+	var text_before_caret := raw_text.substr(0, caret)
+	var last_ws := _find_last_whitespace(text_before_caret)
+	var current_word := text_before_caret.substr(last_ws + 1)
 	
-	var is_slash_cmd := (last_space == -1 and current_word.begins_with("/"))
+	var is_slash_cmd := (last_ws == -1 and current_word.begins_with("/"))
 	var is_mention := current_word.begins_with("@")
 	if not is_slash_cmd and not is_mention:
 		_hide_autocomplete()
@@ -340,13 +397,16 @@ func _on_prompt_gui_input(event: InputEvent) -> void:
 				_apply_selected_autocomplete()
 				prompt_input.accept_event()
 			else:
-				_update_autocomplete(prompt_input.text)
+				_update_autocomplete()
 				if autocomplete_box.visible and autocomplete_list.item_count > 0:
 					_apply_selected_autocomplete()
 					prompt_input.accept_event()
 		KEY_ENTER, KEY_KP_ENTER:
 			if autocomplete_box.visible and autocomplete_list.item_count > 0:
 				_apply_selected_autocomplete()
+				prompt_input.accept_event()
+			elif not event.shift_pressed and not event.ctrl_pressed and not event.alt_pressed:
+				_on_prompt_submitted(prompt_input.text)
 				prompt_input.accept_event()
 		KEY_ESCAPE:
 			if autocomplete_box.visible:
@@ -378,10 +438,11 @@ func _apply_autocomplete_index(index: int) -> void:
 		return
 	var item_name: String = autocomplete_list.get_item_metadata(index)
 	var text := prompt_input.text
-	var caret := prompt_input.caret_column
-	var word_start := text.substr(0, caret).rfind(" ") + 1
+	var caret := _get_caret_offset()
+	var word_start := _find_last_whitespace(text.substr(0, caret)) + 1
 	prompt_input.text = text.substr(0, word_start) + item_name + " " + text.substr(caret)
-	prompt_input.caret_column = word_start + item_name.length() + 1
+	_set_caret_offset(word_start + item_name.length() + 1)
+	_update_prompt_height()
 	_hide_autocomplete()
 	prompt_input.grab_focus()
 
@@ -398,15 +459,23 @@ func _show_greeting() -> void:
 
 
 func _on_send_pressed() -> void:
+	if _is_busy:
+		if _llm_client and _llm_client.has_method("cancel_request"):
+			_llm_client.cancel_request()
+		else:
+			set_idle()
+		return
 	_on_prompt_submitted(prompt_input.text)
 
 
 func _on_prompt_submitted(text: String) -> void:
+	if _is_busy:
+		return
 	var clean_text := text.strip_edges()
 	if autocomplete_box.visible and autocomplete_list.item_count > 0:
 		var sel := autocomplete_list.get_selected_items()
 		var candidate: String = autocomplete_list.get_item_metadata(sel[0] if sel.size() > 0 else 0)
-		if not clean_text.contains(" ") and candidate.begins_with(clean_text):
+		if not clean_text.contains(" ") and not clean_text.contains("\n") and candidate.begins_with(clean_text):
 			clean_text = candidate
 	
 	_hide_autocomplete()
@@ -414,6 +483,7 @@ func _on_prompt_submitted(text: String) -> void:
 		return
 	
 	prompt_input.clear()
+	_update_prompt_height()
 	_append_message("You", clean_text)
 	
 	var mode_status := _build_mode_status_text()
@@ -624,7 +694,8 @@ func _on_attach_menu_id_pressed(id: int) -> void:
 		5: _open_file_dialog()
 		6:
 			prompt_input.text = "/"
-			prompt_input.caret_column = 1
+			_set_caret_offset(1)
+			_update_prompt_height()
 			prompt_input.grab_focus()
 			_update_autocomplete("/")
 
@@ -634,10 +705,11 @@ func _insert_mention(mention: String) -> void:
 	if cur.is_empty():
 		prompt_input.text = mention + " "
 	else:
-		if not cur.ends_with(" "):
+		if not (cur.ends_with(" ") or cur.ends_with("\n") or cur.ends_with("\t")):
 			prompt_input.text += " "
 		prompt_input.text += mention + " "
-	prompt_input.caret_column = prompt_input.text.length()
+	_set_caret_offset(prompt_input.text.length())
+	_update_prompt_height()
 	prompt_input.grab_focus()
 	_hide_autocomplete()
 

@@ -18,7 +18,7 @@ config/name="Little Helper"
 config/description="In-Engine AI Copilot & MCP Bridge for Godot 4"
 config/version="1.3.0"
 run/main_scene="res://addons/LittleHelper/demo/demo.tscn"
-config/features=PackedStringArray("4.3")
+config/features=PackedStringArray("4.8")
 config/icon="res://addons/LittleHelper/icon.svg"
 
 [editor_plugins]

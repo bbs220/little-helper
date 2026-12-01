@@ -161,7 +161,7 @@ func _focus_dock_tab() -> void:
 func _cmd_focus_dock() -> void:
 	if is_instance_valid(dock_instance):
 		_focus_dock_tab()
-		var prompt: LineEdit = dock_instance.get_node_or_null("VBoxContainer/InputBox/PromptInput")
+		var prompt: Control = dock_instance.get_node_or_null("VBoxContainer/InputBox/PromptInput")
 		if prompt:
 			prompt.call_deferred("grab_focus")
 

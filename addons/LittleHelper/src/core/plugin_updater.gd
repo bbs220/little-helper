@@ -229,6 +229,12 @@ func _on_download_completed(result: int, response_code: int, _headers: PackedStr
 	reader.close()
 	DirAccess.remove_absolute(UPDATE_ZIP_CACHE)
 	
+	if success_count < 0:
+		_set_status("Update failed: archive is missing LittleHelper addon files.", Color(1.0, 0.4, 0.4))
+		_action_btn.disabled = false
+		_check_btn.disabled = false
+		return
+	
 	_set_status("Updated to %s! (%d files updated)" % [_pending_tag, success_count], Color(0.35, 0.95, 0.55))
 	_action_btn.visible = false
 	_check_btn.disabled = false
@@ -243,32 +249,103 @@ func _on_download_completed(result: int, response_code: int, _headers: PackedStr
 
 
 func _extract_addon_zip(reader: ZIPReader) -> int:
-	var success_count := 0
+	const ADDON_ROOT := "res://addons/LittleHelper/"
+	var incoming_files := {}
+	var zip_entries: Array[Dictionary] = []
+	
 	for f in reader.get_files():
-		var clean_rel := f
-		if clean_rel.begins_with("addons/LittleHelper/"):
-			clean_rel = clean_rel.substr("addons/LittleHelper/".length())
-		elif clean_rel.begins_with("addons/little_helper/"):
-			clean_rel = clean_rel.substr("addons/little_helper/".length())
-		elif clean_rel.begins_with("addons/"):
-			continue
-		
+		var clean_rel := _normalize_addon_rel_path(f)
 		if clean_rel.is_empty():
 			continue
-		
-		var dest_path := "res://addons/LittleHelper/".path_join(clean_rel)
-		if f.ends_with("/"):
+		var is_dir := f.ends_with("/")
+		if not is_dir:
+			incoming_files[clean_rel] = true
+		zip_entries.append({
+			"raw": f,
+			"rel": clean_rel,
+			"is_dir": is_dir,
+		})
+	
+	if incoming_files.is_empty() or not incoming_files.has("plugin.cfg"):
+		return -1
+	
+	var success_count := 0
+	for entry in zip_entries:
+		var dest_path := ADDON_ROOT.path_join(entry["rel"])
+		if entry["is_dir"]:
 			DirAccess.make_dir_recursive_absolute(dest_path)
-		else:
-			var dir := dest_path.get_base_dir()
-			if not DirAccess.dir_exists_absolute(dir):
-				DirAccess.make_dir_recursive_absolute(dir)
-			var fa := FileAccess.open(dest_path, FileAccess.WRITE)
-			if fa:
-				fa.store_buffer(reader.read_file(f))
-				fa.close()
-				success_count += 1
+			continue
+		var dir := dest_path.get_base_dir()
+		if not DirAccess.dir_exists_absolute(dir):
+			DirAccess.make_dir_recursive_absolute(dir)
+		var fa := FileAccess.open(dest_path, FileAccess.WRITE)
+		if fa:
+			fa.store_buffer(reader.read_file(entry["raw"]))
+			fa.close()
+			success_count += 1
+	
+	_prune_stale_files(ADDON_ROOT, "", incoming_files)
 	return success_count
+
+
+func _normalize_addon_rel_path(zip_entry: String) -> String:
+	var normalized := zip_entry.replace("\\", "/")
+	for marker in ["addons/LittleHelper/", "addons/little_helper/"]:
+		var idx := normalized.find(marker)
+		if idx != -1:
+			var rel := normalized.substr(idx + marker.length())
+			if rel.begins_with("/") or rel.find("..") != -1:
+				return ""
+			return rel.trim_suffix("/")
+	return ""
+
+
+func _prune_stale_files(base_dir: String, rel_dir: String, incoming_files: Dictionary) -> bool:
+	var current_dir := base_dir.path_join(rel_dir) if not rel_dir.is_empty() else base_dir
+	var da := DirAccess.open(current_dir)
+	if not da:
+		return false
+	
+	da.list_dir_begin()
+	var items: Array[Dictionary] = []
+	var item := da.get_next()
+	while not item.is_empty():
+		if item != "." and item != "..":
+			items.append({
+				"name": item,
+				"is_dir": da.current_is_dir(),
+			})
+		item = da.get_next()
+	da.list_dir_end()
+	
+	var has_remaining := false
+	for entry in items:
+		var name: String = entry["name"]
+		var child_rel := rel_dir.path_join(name) if not rel_dir.is_empty() else name
+		var child_abs := current_dir.path_join(name)
+		if entry["is_dir"]:
+			var sub_kept := _prune_stale_files(base_dir, child_rel, incoming_files)
+			if not sub_kept:
+				DirAccess.remove_absolute(child_abs)
+			else:
+				has_remaining = true
+		elif _is_stale_file(child_rel, incoming_files):
+			DirAccess.remove_absolute(child_abs)
+		else:
+			has_remaining = true
+	
+	return has_remaining
+
+
+func _is_stale_file(rel_path: String, incoming_files: Dictionary) -> bool:
+	if incoming_files.has(rel_path):
+		return false
+	for sidecar_ext in [".uid", ".import"]:
+		if rel_path.ends_with(sidecar_ext):
+			var asset_rel := rel_path.left(rel_path.length() - sidecar_ext.length())
+			if incoming_files.has(asset_rel):
+				return false
+	return true
 
 
 func _set_status(msg: String, color: Color) -> void:
