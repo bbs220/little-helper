@@ -5,6 +5,7 @@ extends Node
 signal response_received(text: String)
 signal request_failed(error_message: String)
 signal status_changed(is_busy: bool, message: String)
+signal usage_updated(last_usage: Dictionary, session_usage: Dictionary)
 
 const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
 const HISTORY_FILE_PATH := "user://little_helper_chat_history.json"
@@ -12,6 +13,8 @@ const HISTORY_FILE_PATH := "user://little_helper_chat_history.json"
 var _http_request: HTTPRequest = null
 var _history: Array[Dictionary] = [] # Array of {"role": "user"|"assistant", "content": "..."}
 var _current_provider: int = 0
+var _last_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+var _session_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
 
 func _init() -> void:
 	name = "LittleHelperLLMClient"
@@ -74,6 +77,7 @@ func send_chat(user_prompt: String) -> void:
 	var api_key: String = settings.get("api_key", "").strip_edges()
 	var endpoint: String = settings.get("endpoint", "").strip_edges()
 	var temperature: float = float(settings.get("temperature", 0.7))
+	var thinking_level: int = int(settings.get("thinking_level", 0))
 	
 	# Validate API key (Ollama does not require an API key)
 	if provider != 4 and api_key.is_empty():
@@ -187,6 +191,8 @@ func send_chat(user_prompt: String) -> void:
 					"temperature": temperature
 				}
 	
+	_apply_thinking_config(body_dict, provider, model, thinking_level, url)
+	
 	var json_body := JSON.stringify(body_dict)
 	var err := _http_request.request(url, headers, HTTPClient.METHOD_POST, json_body)
 	if err != OK:
@@ -226,6 +232,15 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 	
 	_history.append({"role": "assistant", "content": reply_text})
 	save_history()
+	
+	var turn_usage := _extract_usage(data, _current_provider)
+	_last_usage = turn_usage
+	_session_usage["prompt_tokens"] = int(_session_usage.get("prompt_tokens", 0)) + int(turn_usage.get("prompt_tokens", 0))
+	_session_usage["completion_tokens"] = int(_session_usage.get("completion_tokens", 0)) + int(turn_usage.get("completion_tokens", 0))
+	_session_usage["total_tokens"] = int(_session_usage.get("total_tokens", 0)) + int(turn_usage.get("total_tokens", 0))
+	_session_usage["requests"] = int(_session_usage.get("requests", 0)) + 1
+	usage_updated.emit(_last_usage.duplicate(), _session_usage.duplicate())
+	
 	response_received.emit(reply_text)
 
 
@@ -316,6 +331,59 @@ func _get_provider_name(provider: int) -> String:
 		_: return "Custom Provider"
 
 
+func _apply_thinking_config(body_dict: Dictionary, provider: int, model: String, thinking_level: int, url: String) -> void:
+	if thinking_level <= 0:
+		return
+	var lower_model := model.to_lower()
+	match provider:
+		0: # OpenAI reasoning models (o1, o3, o4, gpt-5)
+			if lower_model.begins_with("o1") or lower_model.begins_with("o3") or lower_model.begins_with("o4") or lower_model.begins_with("gpt-5"):
+				var effort := "low"
+				match thinking_level:
+					1: effort = "minimal" if lower_model.begins_with("gpt-5") else "low"
+					2: effort = "low"
+					3: effort = "medium"
+					4: effort = "high"
+				body_dict["reasoning_effort"] = effort
+				if not lower_model.begins_with("gpt-5"):
+					body_dict.erase("temperature")
+		1: # Anthropic Claude extended thinking
+			if thinking_level == 1:
+				body_dict["thinking"] = {"type": "disabled"}
+			else:
+				var budget := 1024
+				match thinking_level:
+					2: budget = 1024
+					3: budget = 4096
+					4: budget = 8192
+				body_dict["thinking"] = {"type": "enabled", "budget_tokens": budget}
+				body_dict["max_tokens"] = maxi(int(body_dict.get("max_tokens", 2048)), budget + 2048)
+				body_dict["temperature"] = 1.0
+		2: # Google Gemini
+			if not body_dict.has("generationConfig") or not body_dict["generationConfig"] is Dictionary:
+				body_dict["generationConfig"] = {}
+			var gen_cfg: Dictionary = body_dict["generationConfig"]
+			if lower_model.contains("gemini-3"):
+				var level_str := "low"
+				match thinking_level:
+					1: level_str = "minimal"
+					2: level_str = "low"
+					3: level_str = "medium"
+					4: level_str = "high"
+				gen_cfg["thinkingConfig"] = {"thinkingLevel": level_str}
+			else:
+				var budget := 0
+				match thinking_level:
+					1: budget = 0
+					2: budget = 1024
+					3: budget = 4096
+					4: budget = 8192
+				gen_cfg["thinkingConfig"] = {"thinkingBudget": budget}
+		4: # Ollama native /api/chat
+			if url.ends_with("/api/chat"):
+				body_dict["think"] = (thinking_level >= 2)
+
+
 func _load_settings() -> Dictionary:
 	var cfg := ConfigFile.new()
 	var err := cfg.load(SETTINGS_FILE_PATH)
@@ -326,6 +394,7 @@ func _load_settings() -> Dictionary:
 			"api_key": str(cfg.get_value("llm", "api_key", "")),
 			"endpoint": str(cfg.get_value("llm", "endpoint", "")),
 			"temperature": float(cfg.get_value("llm", "temperature", 0.7)),
+			"thinking_level": int(cfg.get_value("llm", "thinking_level", 0)),
 			"custom_instructions": str(cfg.get_value("llm", "custom_instructions", ""))
 		}
 	return {
@@ -334,6 +403,79 @@ func _load_settings() -> Dictionary:
 		"api_key": "",
 		"endpoint": "https://api.openai.com/v1/chat/completions",
 		"temperature": 0.7,
+		"thinking_level": 0,
 		"custom_instructions": ""
+	}
+
+
+func get_last_usage() -> Dictionary:
+	return _last_usage.duplicate()
+
+
+func get_session_usage() -> Dictionary:
+	return _session_usage.duplicate()
+
+
+func get_context_stats() -> Dictionary:
+	var total_chars := 0
+	for msg in _history:
+		total_chars += str(msg.get("content", "")).length()
+	return {
+		"messages": _history.size(),
+		"max_messages": 10,
+		"chars": total_chars,
+		"est_tokens": int(ceili(float(total_chars) / 4.0))
+	}
+
+
+func reset_session_usage() -> void:
+	_last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+	_session_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
+	usage_updated.emit(_last_usage.duplicate(), _session_usage.duplicate())
+
+
+func _extract_usage(data: Dictionary, provider: int) -> Dictionary:
+	var prompt_tok := 0
+	var comp_tok := 0
+	var total_tok := 0
+	
+	match provider:
+		0, 3, 5: # OpenAI, DeepSeek, Custom OpenAI-compatible
+			var usage = data.get("usage", {})
+			if usage is Dictionary:
+				prompt_tok = int(usage.get("prompt_tokens", 0))
+				comp_tok = int(usage.get("completion_tokens", 0))
+				total_tok = int(usage.get("total_tokens", prompt_tok + comp_tok))
+		1: # Anthropic Claude
+			var usage = data.get("usage", {})
+			if usage is Dictionary:
+				prompt_tok = int(usage.get("input_tokens", 0))
+				comp_tok = int(usage.get("output_tokens", 0))
+				total_tok = prompt_tok + comp_tok
+		2: # Google Gemini
+			var meta = data.get("usageMetadata", {})
+			if meta is Dictionary:
+				prompt_tok = int(meta.get("promptTokenCount", 0))
+				comp_tok = int(meta.get("candidatesTokenCount", 0))
+				total_tok = int(meta.get("totalTokenCount", prompt_tok + comp_tok))
+		4: # Ollama
+			if data.has("prompt_eval_count") or data.has("eval_count"):
+				prompt_tok = int(data.get("prompt_eval_count", 0))
+				comp_tok = int(data.get("eval_count", 0))
+				total_tok = prompt_tok + comp_tok
+			else:
+				var usage = data.get("usage", {})
+				if usage is Dictionary:
+					prompt_tok = int(usage.get("prompt_tokens", 0))
+					comp_tok = int(usage.get("completion_tokens", 0))
+					total_tok = int(usage.get("total_tokens", prompt_tok + comp_tok))
+	
+	if total_tok == 0 and (prompt_tok > 0 or comp_tok > 0):
+		total_tok = prompt_tok + comp_tok
+	
+	return {
+		"prompt_tokens": prompt_tok,
+		"completion_tokens": comp_tok,
+		"total_tokens": total_tok
 	}
 

@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://dsp30xxbrea5d"]
 
-[ext_resource type="Script" uid="uid://djgtpybxrvrgq" path="res://addons/little_helper/src/ui/little_helper_dock.gd" id="1_dnknk"]
+[ext_resource type="Script" uid="uid://djgtpybxrvrgq" path="res://addons/LittleHelper/src/ui/little_helper_dock.gd" id="1_dnknk"]
 
 [sub_resource type="Image" id="Image_dnknk"]
 data = {
@@ -253,14 +253,12 @@ metadata/_edit_lock_ = true
 
 [node name="ModeOption" type="OptionButton" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout" unique_id=987123457]
 layout_mode = 2
-selected = 1
-item_count = 3
+selected = 0
+item_count = 2
 popup/item_0/text = "In-Engine Chat (API Key / Ollama)"
 popup/item_0/id = 0
 popup/item_1/text = "External Agent (MCP Bridge)"
 popup/item_1/id = 1
-popup/item_2/text = "Dual Mode (Both Active)"
-popup/item_2/id = 2
 metadata/_edit_lock_ = true
 
 [node name="ModeSep" type="HSeparator" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout" unique_id=987123458]
@@ -268,7 +266,6 @@ layout_mode = 2
 metadata/_edit_lock_ = true
 
 [node name="DirectAiSection" type="VBoxContainer" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout" unique_id=987123459]
-visible = false
 layout_mode = 2
 theme_override_constants/separation = 6
 metadata/_edit_lock_ = true
@@ -342,14 +339,9 @@ value = 0.55
 metadata/_edit_lock_ = true
 
 [node name="McpSection" type="VBoxContainer" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout" unique_id=987123460]
+visible = false
 layout_mode = 2
 theme_override_constants/separation = 6
-metadata/_edit_lock_ = true
-
-[node name="McpEnableCheck" type="CheckBox" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123462]
-layout_mode = 2
-button_pressed = true
-text = "Enable TCP Bridge Server"
 metadata/_edit_lock_ = true
 
 [node name="McpPortBox" type="HBoxContainer" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123463]
@@ -373,6 +365,7 @@ text = "Connect External Agent:"
 metadata/_edit_lock_ = true
 
 [node name="McpGuideDesc" type="Label" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123467]
+custom_minimum_size = Vector2(100, 0)
 layout_mode = 2
 text = "Allows Antigravity, Claude Desktop, or Cursor to inspect & edit your Godot scene live via MCP."
 autowrap_mode = 3
@@ -386,10 +379,10 @@ theme_override_styles/read_only = SubResource("StyleBoxFlat_537yw")
 text = "{
   \"mcpServers\": {
     \"godot-little-helper\": {
-      \"args\": [
-        \"D:/personal/dev_stuff/game_dev/_projects/test_template_godot/addons/little_helper/mcp_bridge.js\"
-      ],
       \"command\": \"node\",
+      \"args\": [
+        \"addons/LittleHelper/bridge/mcp_bridge.js\"
+      ],
       \"env\": {
         \"GODOT_PORT\": \"9099\"
       }

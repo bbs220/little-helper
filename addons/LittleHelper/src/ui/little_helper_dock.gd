@@ -1,0 +1,767 @@
+@tool
+@icon('res://addons/LittleHelper/icon.svg')
+extends MarginContainer
+
+## Main LittleHelper dock controller; delegates icons, settings, updater, and slash commands to focused helpers.
+
+@onready var status_box: HBoxContainer = $VBoxContainer/HeaderBox/StatusBox
+@onready var status_icon: TextureRect = $VBoxContainer/HeaderBox/StatusBox/StatusIcon
+@onready var status_label: Label = $VBoxContainer/HeaderBox/StatusBox/StatusLabel
+@onready var settings_button: Button = $VBoxContainer/HeaderBox/SettingsButton
+@onready var clear_button: Button = $VBoxContainer/HeaderBox/ClearButton
+@onready var chat_history: RichTextLabel = $VBoxContainer/ChatHistory
+@onready var autocomplete_box: PanelContainer = $VBoxContainer/AutocompleteBox
+@onready var autocomplete_list: ItemList = $VBoxContainer/AutocompleteBox/AutocompleteList
+@onready var input_box: HBoxContainer = $VBoxContainer/InputBox
+@onready var attach_button: Button = $VBoxContainer/InputBox/AttachButton
+@onready var prompt_input: LineEdit = $VBoxContainer/InputBox/PromptInput
+@onready var send_button: Button = $VBoxContainer/InputBox/SendButton
+
+signal settings_saved
+
+# Settings Overlay and Panel
+@onready var settings_overlay: Control = $SettingsOverlay
+@onready var settings_panel: PanelContainer = $SettingsOverlay/SettingsPanel
+@onready var close_settings_button: Button = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsHeader/CloseSettingsButton
+@onready var mode_option: OptionButton = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/ModeOption
+@onready var direct_ai_section: VBoxContainer = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection
+@onready var provider_option: OptionButton = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection/ProviderOption
+@onready var model_input: LineEdit = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection/ModelInput
+@onready var api_key_input: LineEdit = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection/ApiKeyInput
+@onready var endpoint_input: LineEdit = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection/EndpointInput
+@onready var temp_label: Label = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection/TempLabel
+@onready var temp_slider: HSlider = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/DirectAiSection/TempSlider
+
+@onready var mcp_section: VBoxContainer = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection
+@onready var mcp_port_input: LineEdit = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/McpPortBox/McpPortInput
+@onready var mcp_snippet: TextEdit = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/McpSnippet
+@onready var copy_config_button: Button = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/CopyConfigButton
+@onready var mcp_feedback_label: Label = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection/McpFeedbackLabel
+
+@onready var save_status_label: Label = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsFooter/SaveStatusLabel
+@onready var save_settings_button: Button = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsFooter/SaveSettingsButton
+
+const INITIAL_GREETING := "Hi! Ask me anything, use [color=#66ccff][b]@[/b][/color] to attach editor context (@script, @node, @tree), or [color=#eebb44][b]/[/b][/color] for actions.\nClick [b]+[/b] to attach files or resources."
+const LLMClient = preload("res://addons/LittleHelper/src/agent/llm_client.gd")
+const Utils = preload("res://addons/LittleHelper/src/tools/tool_utils.gd")
+const ToolRegistry = preload("res://addons/LittleHelper/src/core/tool_registry.gd")
+const IconLoader = preload("res://addons/LittleHelper/src/ui/icon_loader.gd")
+const SlashCommands = preload("res://addons/LittleHelper/src/ui/slash_commands.gd")
+const DockSettings = preload("res://addons/LittleHelper/src/ui/dock_settings.gd")
+const PluginUpdater = preload("res://addons/LittleHelper/src/core/plugin_updater.gd")
+
+var _icons = null
+var _settings = null
+var _updater: Node = null
+var _llm_client: Node = null
+
+var _is_busy: bool = false
+var _spin_tween: Tween = null
+var _attach_popup: PopupMenu = null
+var _file_dialog: FileDialog = null
+var _code_blocks: Array[String] = []
+
+var thinking_level_option: OptionButton = null
+var custom_instructions_edit: TextEdit = null
+var _usage_stats_button: Button = null
+var _usage_popup: PopupMenu = null
+
+
+func _ready() -> void:
+	_icons = IconLoader.new()
+	_settings = DockSettings.new(self)
+	_updater = PluginUpdater.new()
+	add_child(_updater)
+	
+	status_icon.custom_minimum_size = Vector2(16, 16)
+	status_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	status_icon.pivot_offset = Vector2(8, 8)
+	status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	set_idle()
+	
+	chat_history.bbcode_enabled = true
+	_connect_signals()
+	
+	settings_overlay.visible = false
+	_apply_panel_style()
+	_settings.setup_ui()
+	var form_layout: VBoxContainer = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout
+	_updater.setup_ui(form_layout, _icons)
+	_setup_usage_stats_ui()
+	_setup_attach_popup()
+	_settings.load_settings()
+	
+	_update_button_icons()
+	_hide_autocomplete()
+	
+	if not _llm_client:
+		_llm_client = LLMClient.new()
+		add_child(_llm_client)
+		_llm_client.response_received.connect(_on_llm_response)
+		_llm_client.request_failed.connect(_on_llm_error)
+		_llm_client.status_changed.connect(_on_llm_status_changed)
+		_llm_client.usage_updated.connect(_on_llm_usage_updated)
+	
+	_restore_chat_history()
+	_refresh_usage_display()
+
+
+func _connect_signals() -> void:
+	chat_history.meta_clicked.connect(_on_chat_meta_clicked)
+	attach_button.pressed.connect(_on_attach_button_pressed)
+	send_button.pressed.connect(_on_send_pressed)
+	prompt_input.text_submitted.connect(_on_prompt_submitted)
+	prompt_input.text_changed.connect(_on_prompt_text_changed)
+	prompt_input.gui_input.connect(_on_prompt_gui_input)
+	autocomplete_list.item_clicked.connect(_on_autocomplete_item_clicked)
+	clear_button.pressed.connect(_on_clear_pressed)
+	
+	settings_button.pressed.connect(func(): _settings.toggle_settings())
+	close_settings_button.pressed.connect(func(): _settings.close_settings())
+	mode_option.item_selected.connect(func(idx: int): _settings.on_mode_selected(idx))
+	provider_option.item_selected.connect(func(idx: int): _settings.on_provider_selected(idx))
+	temp_slider.value_changed.connect(func(val: float): temp_label.text = "Temperature: %.2f" % val)
+	copy_config_button.pressed.connect(func(): _settings.copy_mcp_config())
+	mcp_port_input.text_changed.connect(func(_t: String): _settings.update_mcp_snippet())
+	save_settings_button.pressed.connect(func(): _settings.save_settings())
+	resized.connect(func(): _settings.on_dock_resized())
+	settings_overlay.resized.connect(func(): _settings.on_dock_resized())
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED and is_node_ready():
+		_apply_panel_style()
+		_update_button_icons()
+
+
+func _open_settings() -> void:
+	if _settings:
+		_settings.open_settings()
+
+
+func _on_mode_selected(idx: int) -> void:
+	if _settings:
+		_settings.on_mode_selected(idx)
+
+
+func _on_check_updates_pressed() -> void:
+	if is_instance_valid(_updater):
+		_updater.check_for_updates()
+
+
+func _get_svg_icon(path: String, target_size: int = 16) -> Texture2D:
+	return _icons.get_svg_icon(path, target_size) if _icons else null
+
+
+func _apply_panel_style() -> void:
+	var bg := Color(0.14, 0.16, 0.2, 1.0)
+	var border := Color(0.25, 0.28, 0.35, 1.0)
+	if Engine.is_editor_hint():
+		if has_theme_color("base_color", "Editor"):
+			bg = get_theme_color("base_color", "Editor")
+		if has_theme_color("separator_color", "Editor"):
+			border = get_theme_color("separator_color", "Editor")
+	
+	if is_instance_valid(settings_panel):
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = bg
+		sb.border_width_right = 1
+		sb.border_color = border
+		sb.set_content_margin_all(8)
+		settings_panel.add_theme_stylebox_override("panel", sb)
+	
+	if is_instance_valid(autocomplete_box):
+		var ac_sb := StyleBoxFlat.new()
+		ac_sb.bg_color = bg
+		ac_sb.border_width_left = 1
+		ac_sb.border_width_top = 1
+		ac_sb.border_width_right = 1
+		ac_sb.border_width_bottom = 1
+		ac_sb.border_color = border
+		ac_sb.corner_radius_top_left = 4
+		ac_sb.corner_radius_top_right = 4
+		ac_sb.set_content_margin_all(4)
+		autocomplete_box.add_theme_stylebox_override("panel", ac_sb)
+	
+	if is_instance_valid(autocomplete_list):
+		autocomplete_list.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	
+	if is_instance_valid(mcp_snippet):
+		var snip_sb := StyleBoxFlat.new()
+		snip_sb.bg_color = Color(0.1, 0.12, 0.15, 1.0)
+		snip_sb.border_width_left = 1
+		snip_sb.border_width_top = 1
+		snip_sb.border_width_right = 1
+		snip_sb.border_width_bottom = 1
+		snip_sb.border_color = border
+		snip_sb.set_content_margin_all(6)
+		mcp_snippet.add_theme_stylebox_override("normal", snip_sb)
+		mcp_snippet.add_theme_stylebox_override("read_only", snip_sb)
+
+
+func _update_button_icons() -> void:
+	_assign_button_icon(settings_button, IconLoader.SETTINGS_SVG, "Tools", 16)
+	_assign_button_icon(clear_button, IconLoader.TRASH_SVG, "Remove", 16)
+	_assign_button_icon(send_button, IconLoader.SEND_SVG, "ArrowUp", 16)
+	if is_instance_valid(attach_button):
+		_assign_button_icon(attach_button, IconLoader.PLUS_SVG, "Add", 16)
+		attach_button.text = "" if attach_button.icon else "+"
+	if is_instance_valid(close_settings_button):
+		_assign_button_icon(close_settings_button, IconLoader.CROSS_SVG, "Close", 14)
+		close_settings_button.text = ""
+	if is_instance_valid(_usage_stats_button):
+		var chart_icon := _get_svg_icon(IconLoader.CHART_SVG, 14)
+		if chart_icon:
+			_usage_stats_button.icon = chart_icon
+
+
+func _assign_button_icon(btn: Button, svg_path: String, fallback_theme: String, sz: int) -> void:
+	if not is_instance_valid(btn):
+		return
+	var icon := _get_svg_icon(svg_path, sz)
+	if icon:
+		btn.icon = icon
+	elif Engine.is_editor_hint() and has_theme_icon(fallback_theme, "EditorIcons"):
+		btn.icon = get_theme_icon(fallback_theme, "EditorIcons")
+
+
+func set_idle() -> void:
+	_is_busy = false
+	if _spin_tween and _spin_tween.is_valid():
+		_spin_tween.kill()
+		_spin_tween = null
+	if is_instance_valid(status_icon):
+		status_icon.visible = false
+		status_icon.rotation = 0.0
+		status_icon.texture = null
+	if is_instance_valid(status_label):
+		status_label.visible = false
+		status_label.text = ""
+
+
+func set_busy(message: String = "Thinking...") -> void:
+	_is_busy = true
+	if _spin_tween and _spin_tween.is_valid():
+		_spin_tween.kill()
+		_spin_tween = null
+	var icon: Texture2D = _icons.get_indicator_icon(self, "busy") if _icons else null
+	if is_instance_valid(status_icon):
+		status_icon.texture = icon
+		status_icon.modulate = Color.WHITE
+		status_icon.pivot_offset = Vector2(8, 8)
+		status_icon.rotation = 0.0
+		status_icon.visible = (icon != null)
+		if icon != null:
+			_spin_tween = create_tween().set_loops()
+			_spin_tween.tween_property(status_icon, "rotation", TAU, 1.0).from(0.0)
+	if is_instance_valid(status_label):
+		status_label.text = message
+		status_label.tooltip_text = message
+		status_label.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75, 1.0))
+		status_label.visible = not message.is_empty()
+
+
+func set_error(message: String = "Error") -> void:
+	_is_busy = false
+	if _spin_tween and _spin_tween.is_valid():
+		_spin_tween.kill()
+		_spin_tween = null
+	var icon: Texture2D = _icons.get_indicator_icon(self, "error") if _icons else null
+	if is_instance_valid(status_icon):
+		status_icon.texture = icon
+		status_icon.modulate = Color(1.0, 0.35, 0.35, 1.0)
+		status_icon.pivot_offset = Vector2(8, 8)
+		status_icon.rotation = 0.0
+		status_icon.visible = (icon != null)
+	if is_instance_valid(status_label):
+		status_label.text = message
+		status_label.tooltip_text = message
+		status_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45, 1.0))
+		status_label.visible = not message.is_empty()
+
+
+func _on_prompt_text_changed(new_text: String) -> void:
+	_update_autocomplete(new_text)
+
+
+func _update_autocomplete(text: String) -> void:
+	var caret := prompt_input.caret_column
+	var text_before_caret := text.substr(0, caret)
+	var last_space := text_before_caret.rfind(" ")
+	var current_word := text_before_caret.substr(last_space + 1)
+	
+	var is_slash_cmd := (last_space == -1 and current_word.begins_with("/"))
+	var is_mention := current_word.begins_with("@")
+	if not is_slash_cmd and not is_mention:
+		_hide_autocomplete()
+		return
+	
+	var matches: Array[Dictionary] = []
+	var query := current_word.to_lower()
+	var pool: Array[Dictionary] = SlashCommands.CONTEXT_MENTIONS if is_mention else SlashCommands.COMMANDS
+	var prefix := "@" if is_mention else "/"
+	for item in pool:
+		if query == prefix or str(item["name"]).to_lower().begins_with(query):
+			matches.append(item)
+	
+	if matches.is_empty():
+		_hide_autocomplete()
+		return
+	
+	autocomplete_list.clear()
+	for item in matches:
+		var label := "%s  —  %s" % [item["name"], item["desc"]]
+		var icon: Texture2D = _icons.get_mention_icon(self, item["name"]) if is_mention else _icons.get_command_icon(self, item["name"])
+		var idx := autocomplete_list.add_item(label, icon)
+		autocomplete_list.set_item_metadata(idx, item["name"])
+		autocomplete_list.set_item_tooltip(idx, item["desc"])
+	
+	autocomplete_list.select(0)
+	autocomplete_list.ensure_current_is_visible()
+	autocomplete_box.custom_minimum_size.y = clampf(matches.size() * 26.0 + 10.0, 36.0, 140.0)
+	autocomplete_box.visible = true
+
+
+func _on_prompt_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.is_pressed()):
+		return
+	match event.keycode:
+		KEY_UP:
+			if autocomplete_box.visible:
+				_navigate_autocomplete(-1)
+				prompt_input.accept_event()
+		KEY_DOWN:
+			if autocomplete_box.visible:
+				_navigate_autocomplete(1)
+				prompt_input.accept_event()
+		KEY_TAB:
+			if autocomplete_box.visible and autocomplete_list.item_count > 0:
+				_apply_selected_autocomplete()
+				prompt_input.accept_event()
+			else:
+				_update_autocomplete(prompt_input.text)
+				if autocomplete_box.visible and autocomplete_list.item_count > 0:
+					_apply_selected_autocomplete()
+					prompt_input.accept_event()
+		KEY_ENTER, KEY_KP_ENTER:
+			if autocomplete_box.visible and autocomplete_list.item_count > 0:
+				_apply_selected_autocomplete()
+				prompt_input.accept_event()
+		KEY_ESCAPE:
+			if autocomplete_box.visible:
+				_hide_autocomplete()
+				prompt_input.accept_event()
+
+
+func _navigate_autocomplete(direction: int) -> void:
+	var count := autocomplete_list.item_count
+	if count == 0:
+		return
+	var selected := autocomplete_list.get_selected_items()
+	var current := selected[0] if selected.size() > 0 else 0
+	autocomplete_list.select(posmod(current + direction, count))
+	autocomplete_list.ensure_current_is_visible()
+
+
+func _apply_selected_autocomplete() -> void:
+	var selected := autocomplete_list.get_selected_items()
+	_apply_autocomplete_index(selected[0] if selected.size() > 0 else 0)
+
+
+func _on_autocomplete_item_clicked(index: int, _at_position: Vector2, _mouse_button_index: int) -> void:
+	_apply_autocomplete_index(index)
+
+
+func _apply_autocomplete_index(index: int) -> void:
+	if index < 0 or index >= autocomplete_list.item_count:
+		return
+	var item_name: String = autocomplete_list.get_item_metadata(index)
+	var text := prompt_input.text
+	var caret := prompt_input.caret_column
+	var word_start := text.substr(0, caret).rfind(" ") + 1
+	prompt_input.text = text.substr(0, word_start) + item_name + " " + text.substr(caret)
+	prompt_input.caret_column = word_start + item_name.length() + 1
+	_hide_autocomplete()
+	prompt_input.grab_focus()
+
+
+func _hide_autocomplete() -> void:
+	if is_instance_valid(autocomplete_box):
+		autocomplete_box.visible = false
+	if is_instance_valid(autocomplete_list):
+		autocomplete_list.clear()
+
+
+func _show_greeting() -> void:
+	_append_message("LittleHelper", INITIAL_GREETING)
+
+
+func _on_send_pressed() -> void:
+	_on_prompt_submitted(prompt_input.text)
+
+
+func _on_prompt_submitted(text: String) -> void:
+	var clean_text := text.strip_edges()
+	if autocomplete_box.visible and autocomplete_list.item_count > 0:
+		var sel := autocomplete_list.get_selected_items()
+		var candidate: String = autocomplete_list.get_item_metadata(sel[0] if sel.size() > 0 else 0)
+		if not clean_text.contains(" ") and candidate.begins_with(clean_text):
+			clean_text = candidate
+	
+	_hide_autocomplete()
+	if clean_text.is_empty():
+		return
+	
+	prompt_input.clear()
+	_append_message("You", clean_text)
+	
+	var mode_status := _build_mode_status_text()
+	var cmd_res: Dictionary = SlashCommands.try_execute(clean_text, mode_status)
+	if cmd_res.get("handled", false):
+		match cmd_res.get("action", ""):
+			"clear":
+				_on_clear_pressed()
+			"error":
+				set_error("Connection error")
+				get_tree().create_timer(3.0).timeout.connect(func():
+					if is_instance_valid(self):
+						set_idle()
+				)
+			"reply":
+				_append_message("LittleHelper", str(cmd_res.get("text", "")))
+		return
+	
+	if is_instance_valid(mode_option) and mode_option.selected == 1:
+		_append_message("LittleHelper", "LittleHelper is set to [b]External Agent (MCP Bridge)[/b] mode.\n\n• Talk to your agent in your IDE (Antigravity, Cursor, Claude Desktop) to inspect & modify Godot live.\n• To chat directly in this dock using an API key or local Ollama, open Settings (gear icon) and select [b]In-Engine Chat[/b].")
+		return
+	
+	if _llm_client:
+		_llm_client.send_chat(clean_text + SlashCommands.gather_prompt_context(clean_text))
+	else:
+		_append_message("LittleHelper", "[color=#ff6666]Error: LLM client is not initialized.[/color]")
+
+
+func _build_mode_status_text() -> String:
+	var cur_mode := mode_option.selected if is_instance_valid(mode_option) else 0
+	var mode_name := mode_option.get_item_text(cur_mode) if is_instance_valid(mode_option) and cur_mode >= 0 else "In-Engine Chat"
+	if cur_mode == 1:
+		var port_txt := mcp_port_input.text.strip_edges() if is_instance_valid(mcp_port_input) else "9099"
+		return "%s (port %s)" % [mode_name, port_txt]
+	return mode_name
+
+
+func _on_llm_response(text: String) -> void:
+	set_idle()
+	_append_message("LittleHelper", text)
+
+
+func _on_llm_error(error_msg: String) -> void:
+	set_error("Request error")
+	_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg)
+	get_tree().create_timer(4.0).timeout.connect(func():
+		if is_instance_valid(self):
+			set_idle()
+	)
+
+
+func _on_llm_status_changed(busy: bool, msg: String) -> void:
+	if busy:
+		set_busy(msg if not msg.is_empty() else "Thinking...")
+	else:
+		set_idle()
+
+
+func _on_clear_pressed() -> void:
+	chat_history.clear()
+	_code_blocks.clear()
+	set_idle()
+	if _llm_client:
+		_llm_client.clear_history()
+	_show_greeting()
+	_refresh_usage_display()
+
+
+func _append_message(sender: String, message: String) -> void:
+	var color := "#66ccff" if sender == "LittleHelper" else "#aaddaa"
+	var avatar := ""
+	if sender == "LittleHelper" and ResourceLoader.exists("res://addons/LittleHelper/icon.svg"):
+		avatar = "[img=18x18]res://addons/LittleHelper/icon.svg[/img] "
+	
+	var formatted := message
+	if sender == "You":
+		var mention_regex := RegEx.new()
+		if mention_regex.compile("(@[A-Za-z0-9_]+)") == OK:
+			formatted = mention_regex.sub(formatted, "[color=#66ccff][b]$1[/b][/color]", true)
+	elif sender == "LittleHelper" and (message.contains("```gdscript") or message.contains("```")):
+		formatted = _inject_code_actions(message)
+	
+	chat_history.append_text("%s[b][color=%s]%s:[/color][/b] %s\n\n" % [avatar, color, sender, formatted])
+
+
+func _inject_code_actions(msg: String) -> String:
+	var regex := RegEx.new()
+	if regex.compile("```(?:gdscript)?\\s*\\n([\\s\\S]*?)\\n```") != OK:
+		return msg
+	var matches := regex.search_all(msg)
+	if matches.is_empty():
+		return msg
+	
+	var result := msg
+	for i in range(matches.size() - 1, -1, -1):
+		var m := matches[i]
+		var block_idx := _code_blocks.size()
+		_code_blocks.append(m.get_string(1).strip_edges())
+		var action_bar := "\n[color=#888888]Actions:[/color] [url=copy:%d][color=#66ccff][Copy][/color][/url]  |  [url=apply:%d][color=#66ffaa][Apply to Script][/color][/url]  |  [url=new_script:%d][color=#ffcc66][Save as File][/color][/url]" % [block_idx, block_idx, block_idx]
+		result = result.substr(0, m.get_start()) + m.get_string(0) + "\n" + action_bar + result.substr(m.get_end())
+	return result
+
+
+func _on_chat_meta_clicked(meta) -> void:
+	var meta_str := str(meta)
+	if meta_str.begins_with("copy:"):
+		var idx := int(meta_str.substr(5))
+		if idx >= 0 and idx < _code_blocks.size():
+			DisplayServer.clipboard_set(_code_blocks[idx])
+			_append_message("LittleHelper", "[color=#66ff99]Code snippet copied to clipboard.[/color]")
+	elif meta_str.begins_with("apply:"):
+		var idx := int(meta_str.substr(6))
+		if idx >= 0 and idx < _code_blocks.size():
+			_apply_code_to_active_script(_code_blocks[idx])
+	elif meta_str.begins_with("new_script:"):
+		var idx := int(meta_str.substr(11))
+		if idx >= 0 and idx < _code_blocks.size():
+			_save_code_as_new_script(_code_blocks[idx])
+
+
+func _apply_code_to_active_script(code: String) -> void:
+	var script: Script = Utils.get_active_script()
+	if not is_instance_valid(script):
+		_append_message("LittleHelper", "[color=#ffcc66]Please open a script in Godot's Script Editor first to apply this code.[/color]")
+		return
+	var path: String = script.resource_path
+	if path.is_empty():
+		_append_message("LittleHelper", "[color=#ff7777]Active script is unsaved. Please save it first.[/color]")
+		return
+	var fa := FileAccess.open(path, FileAccess.WRITE)
+	if fa:
+		fa.store_string(code)
+		fa.close()
+		if Engine.is_editor_hint() and EditorInterface != null:
+			EditorInterface.get_resource_filesystem().scan()
+			script.source_code = code
+			script.reload()
+			EditorInterface.edit_script(script)
+		_append_message("LittleHelper", "[color=#66ff99]Successfully applied code to [b]%s[/b].[/color]" % path.get_file())
+	else:
+		_append_message("LittleHelper", "[color=#ff7777]Failed to write to %s.[/color]" % path)
+
+
+func _save_code_as_new_script(code: String) -> void:
+	var script_name := "new_script.gd"
+	var regex := RegEx.new()
+	if regex.compile("class_name\\s+([A-Za-z0-9_]+)") == OK:
+		var m := regex.search(code)
+		if m:
+			script_name = m.get_string(1).to_snake_case() + ".gd"
+	var save_path := "res://" + script_name
+	var res := ToolRegistry.execute_tool("write_script", {
+		"file_path": save_path,
+		"content": code,
+		"open_in_editor": true
+	})
+	if res.has("success"):
+		_append_message("LittleHelper", "[color=#66ff99]Saved and opened new script at [b]%s[/b].[/color]" % save_path)
+	else:
+		_append_message("LittleHelper", "[color=#ff7777]Error: %s[/color]" % str(res.get("error", "Failed to create script.")))
+
+
+func _setup_attach_popup() -> void:
+	if is_instance_valid(_attach_popup):
+		return
+	_attach_popup = PopupMenu.new()
+	_attach_popup.name = "AttachPopup"
+	add_child(_attach_popup)
+	
+	var entries := [
+		{"id": 0, "label": "Active Script (@script)", "svg": IconLoader.SCRIPT_SVG},
+		{"id": 1, "label": "Selected Node (@node)", "svg": IconLoader.NODE_SVG},
+		{"id": 2, "label": "Scene Tree (@tree)", "svg": IconLoader.TREE_SVG},
+		{"id": 3, "label": "Documentation (@docs)", "svg": IconLoader.BOOK_SVG},
+		{"id": 4, "label": "Debug Logs (@logs)", "svg": IconLoader.TERMINAL_SVG},
+		{"sep": true},
+		{"id": 5, "label": "Attach Project File...", "svg": IconLoader.FOLDER_SVG},
+		{"sep": true},
+		{"id": 6, "label": "Actions Palette (/)", "svg": IconLoader.BOLT_SVG}
+	]
+	for entry in entries:
+		if entry.get("sep", false):
+			_attach_popup.add_separator()
+			continue
+		var ic := _get_svg_icon(entry["svg"], 16)
+		if ic:
+			_attach_popup.add_icon_item(ic, entry["label"], entry["id"])
+		else:
+			_attach_popup.add_item(entry["label"], entry["id"])
+	_attach_popup.id_pressed.connect(_on_attach_menu_id_pressed)
+
+
+func _on_attach_button_pressed() -> void:
+	if not is_instance_valid(_attach_popup):
+		_setup_attach_popup()
+	_attach_popup.reset_size()
+	var btn_pos := attach_button.global_position
+	_attach_popup.popup(Rect2i(Vector2i(int(btn_pos.x), int(btn_pos.y) - _attach_popup.size.y - 6), Vector2i.ZERO))
+
+
+func _on_attach_menu_id_pressed(id: int) -> void:
+	match id:
+		0: _insert_mention("@script")
+		1: _insert_mention("@node")
+		2: _insert_mention("@tree")
+		3: _insert_mention("@docs")
+		4: _insert_mention("@logs")
+		5: _open_file_dialog()
+		6:
+			prompt_input.text = "/"
+			prompt_input.caret_column = 1
+			prompt_input.grab_focus()
+			_update_autocomplete("/")
+
+
+func _insert_mention(mention: String) -> void:
+	var cur := prompt_input.text
+	if cur.is_empty():
+		prompt_input.text = mention + " "
+	else:
+		if not cur.ends_with(" "):
+			prompt_input.text += " "
+		prompt_input.text += mention + " "
+	prompt_input.caret_column = prompt_input.text.length()
+	prompt_input.grab_focus()
+	_hide_autocomplete()
+
+
+func _open_file_dialog() -> void:
+	if not is_instance_valid(_file_dialog):
+		_file_dialog = FileDialog.new()
+		_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		_file_dialog.access = FileDialog.ACCESS_RESOURCES
+		_file_dialog.title = "Select File to Attach"
+		_file_dialog.filters = PackedStringArray(["*.gd ; GDScript", "*.tscn ; Scene", "*.tres ; Resource", "*.json, *.cfg, *.txt, *.md ; Text Data", "* ; All Files"])
+		_file_dialog.file_selected.connect(func(path: String): _insert_mention(path))
+		add_child(_file_dialog)
+	_file_dialog.popup_centered_ratio(0.65)
+
+
+func _restore_chat_history() -> void:
+	if not _llm_client:
+		return
+	var hist: Array[Dictionary] = _llm_client.load_history()
+	if hist.is_empty():
+		_show_greeting()
+		return
+	chat_history.clear()
+	for m in hist:
+		var sender := "You" if m.get("role") == "user" else "LittleHelper"
+		var content: String = str(m.get("content", ""))
+		if sender == "You":
+			var ctx_pos := content.find("\n\n[Active Editor Context]")
+			if ctx_pos != -1:
+				content = content.substr(0, ctx_pos)
+		_append_message(sender, content)
+
+
+func _setup_usage_stats_ui() -> void:
+	var header_box: HBoxContainer = $VBoxContainer/HeaderBox
+	if not is_instance_valid(header_box):
+		return
+	_usage_stats_button = Button.new()
+	_usage_stats_button.name = "UsageStatsButton"
+	_usage_stats_button.flat = true
+	_usage_stats_button.text = "0 tok"
+	_usage_stats_button.tooltip_text = "View token consumption & chat context stats"
+	_usage_stats_button.add_theme_color_override("font_color", Color(0.65, 0.85, 0.75))
+	_usage_stats_button.pressed.connect(_on_usage_stats_pressed)
+	header_box.add_child(_usage_stats_button)
+	if is_instance_valid(clear_button):
+		header_box.move_child(_usage_stats_button, clear_button.get_index())
+	
+	_usage_popup = PopupMenu.new()
+	_usage_popup.name = "UsageStatsPopup"
+	_usage_popup.id_pressed.connect(_on_usage_popup_id_pressed)
+	add_child(_usage_popup)
+
+
+func _format_token_count(count: int) -> String:
+	if count >= 1000000:
+		return "%.1fM" % (float(count) / 1000000.0)
+	if count >= 1000:
+		return "%.1fk" % (float(count) / 1000.0)
+	return str(count)
+
+
+func _refresh_usage_display() -> void:
+	if not is_instance_valid(_usage_stats_button):
+		return
+	if not is_instance_valid(_llm_client):
+		_usage_stats_button.text = "0 tok"
+		return
+	var sess: Dictionary = _llm_client.get_session_usage()
+	var last: Dictionary = _llm_client.get_last_usage()
+	var ctx: Dictionary = _llm_client.get_context_stats()
+	var sess_total := int(sess.get("total_tokens", 0))
+	_usage_stats_button.text = "%s tok" % _format_token_count(sess_total)
+	_usage_stats_button.tooltip_text = "Session: %d tok (%d reqs)\nLast Turn: %d in / %d out\nHistory: %d/%d msgs (~%d est. tok)" % [
+		sess_total, int(sess.get("requests", 0)),
+		int(last.get("prompt_tokens", 0)), int(last.get("completion_tokens", 0)),
+		int(ctx.get("messages", 0)), int(ctx.get("max_messages", 10)), int(ctx.get("est_tokens", 0))
+	]
+
+
+func _on_llm_usage_updated(_last_usage: Dictionary, _session_usage: Dictionary) -> void:
+	_refresh_usage_display()
+
+
+func _popup_below_button(popup: PopupMenu, btn: Button, align_right: bool = false) -> void:
+	popup.reset_size()
+	var screen_pos: Vector2 = btn.get_screen_position()
+	var px := int(screen_pos.x + btn.size.x) - popup.size.x if align_right else int(screen_pos.x)
+	var py := int(screen_pos.y + btn.size.y) + 4
+	popup.popup(Rect2i(Vector2i(px, py), Vector2i.ZERO))
+
+
+func _on_usage_stats_pressed() -> void:
+	if not is_instance_valid(_usage_popup) or not is_instance_valid(_usage_stats_button):
+		return
+	_usage_popup.clear()
+	var p_name := provider_option.get_item_text(provider_option.selected) if is_instance_valid(provider_option) and provider_option.selected >= 0 else "Provider"
+	var m_name := model_input.text.strip_edges() if is_instance_valid(model_input) else ""
+	var last: Dictionary = _llm_client.get_last_usage() if is_instance_valid(_llm_client) else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+	var sess: Dictionary = _llm_client.get_session_usage() if is_instance_valid(_llm_client) else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
+	var ctx: Dictionary = _llm_client.get_context_stats() if is_instance_valid(_llm_client) else {"messages": 0, "max_messages": 10, "est_tokens": 0}
+	
+	_usage_popup.add_item("Active: %s (%s)" % [m_name, p_name], 0)
+	_usage_popup.add_item("Last Turn: %d in / %d out (%d total)" % [int(last.get("prompt_tokens", 0)), int(last.get("completion_tokens", 0)), int(last.get("total_tokens", 0))], 1)
+	_usage_popup.add_item("Session Total: %d tok (%d requests)" % [int(sess.get("total_tokens", 0)), int(sess.get("requests", 0))], 2)
+	_usage_popup.add_item("Chat History: %d/%d msgs (~%d est. tok)" % [int(ctx.get("messages", 0)), int(ctx.get("max_messages", 10)), int(ctx.get("est_tokens", 0))], 3)
+	_usage_popup.add_separator()
+	_usage_popup.add_item("Copy Usage Summary", 100)
+	var copy_ic := _get_svg_icon(IconLoader.COPY_SVG, 14)
+	if copy_ic:
+		_usage_popup.set_item_icon(_usage_popup.get_item_count() - 1, copy_ic)
+	_usage_popup.add_item("Reset Session Stats", 101)
+	var trash_ic := _get_svg_icon(IconLoader.TRASH_SVG, 14)
+	if trash_ic:
+		_usage_popup.set_item_icon(_usage_popup.get_item_count() - 1, trash_ic)
+	
+	_popup_below_button(_usage_popup, _usage_stats_button, true)
+
+
+func _on_usage_popup_id_pressed(id: int) -> void:
+	if id == 100:
+		DisplayServer.clipboard_set(_usage_stats_button.tooltip_text if is_instance_valid(_usage_stats_button) else "")
+	elif id == 101:
+		if is_instance_valid(_llm_client):
+			_llm_client.reset_session_usage()
+		_refresh_usage_display()

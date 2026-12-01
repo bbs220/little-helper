@@ -1,10 +1,9 @@
 @tool
-class_name LittleHelperSceneTools
 extends RefCounted
 
 ## Scene and node inspection tools for LittleHelper.
 
-const Utils = preload("res://addons/little_helper/src/tools/tool_utils.gd")
+const Utils = preload("res://addons/LittleHelper/src/tools/tool_utils.gd")
 
 static func get_tools() -> Array[Dictionary]:
 	return [

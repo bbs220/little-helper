@@ -4,6 +4,11 @@
   <img src="icon.svg" width="96" height="96" alt="LittleHelper Icon" />
   <br>
   <strong>In-Engine AI Copilot & Model Context Protocol (MCP) Bridge for Godot 4</strong>
+  <br><br>
+  <a href="https://github.com/bbs220/little-helper/actions/workflows/release.yml"><img src="https://github.com/bbs220/little-helper/actions/workflows/release.yml/badge.svg" alt="Package & Release Addon ZIP" /></a>
+  <a href="https://github.com/bbs220/little-helper/releases/latest"><img src="https://img.shields.io/github/v/release/bbs220/little-helper?color=478cbf&label=Release" alt="Release" /></a>
+  <br><br>
+  <a href="https://github.com/bbs220/little-helper/releases"><strong>📦 Download Latest Release (.zip)</strong></a>
 </p>
 
 **LittleHelper** is a lightweight, zero-dependency Godot 4 editor plugin that bridges the gap between your game engine and modern AI models. It works in two flexible modes:
@@ -21,10 +26,22 @@
 - **↩️ Full Undo / Redo:** Scene and resource modifications (`add_node`, `remove_node`, `instantiate_scene`, `reparent_node`, `set_node_property`, `create_resource`, `attach_script`, `connect_signal`) integrate with Godot's `EditorUndoRedoManager` (`Ctrl+Z` / `Ctrl+Y`).
 - **📚 In-Engine API Docs:** Look up real Godot 4 class methods, property signatures, and signals using the `/doc` command and `get_documentation` tool to eliminate hallucinated syntax.
 - **⚙️ Custom Instructions / Persona:** Set custom developer rules in Settings (e.g. static typing, specific architecture, 2D/3D project conventions).
+- **🔄 In-Engine 1-Click Updater:** Check GitHub Releases and download/install new addon versions directly from the Settings drawer, with automatic legacy-folder conflict detection on startup.
+- **📊 Session Token Usage Stats:** Track normalized per-turn and cumulative session token usage across all providers plus active chat history context estimates from the dock header.
+- **🧠 Thinking / Reasoning Level:** Configure reasoning effort (`Default`, `Off / Minimal`, `Low`, `Medium`, `High`) in Settings for Gemini, OpenAI reasoning models, Claude, and Ollama.
+- **⌨️ Editor Command Palette:** Press `Ctrl+Shift+P` inside Godot for quick actions (`LittleHelper: Focus Dock`, `LittleHelper: Open Settings`, `LittleHelper: Check for Updates`).
 - **💾 Persistent Chat Sessions:** Chat history persists automatically across editor restarts in `user://little_helper_chat_history.json`.
 - **⚡ Slash Commands:** Quick editor shortcuts with autocompletion (`/selected`, `/select`, `/tree`, `/inspect`, `/tools`, `/doc`, `/script`, `/save`, `/open`, `/remove`, `/run`, `/stop`, `/logs`, `/setting`, `/eval`, `/clear`).
 - **🔒 Secure Credentials:** API keys are stored exclusively in `user://little_helper_settings.cfg`—never in `res://` or source control.
 - **📦 Zero External Dependencies:** In-engine chat uses Godot's native `HTTPRequest`. The MCP bridge uses standard Node.js built-ins (`net`, `readline`). No `npm install` or third-party packages required.
+
+---
+
+## 📸 Preview
+
+| Slash Commands & Chat Dock | Context Mentions (`@`) | Settings & 1-Click Updater |
+| :---: | :---: | :---: |
+| ![LittleHelper Chat & Commands](https://raw.githubusercontent.com/bbs220/little-helper/main/images/commands.webp) | ![LittleHelper Context Mentions](https://raw.githubusercontent.com/bbs220/little-helper/main/images/actions.webp) | ![LittleHelper Settings & Updater](https://raw.githubusercontent.com/bbs220/little-helper/main/images/settings.webp) |
 
 ---
 
@@ -39,19 +56,35 @@
 ## 🚀 Quick Start
 
 ### 1. Installation
-1. Copy or clone the `addons/little_helper` folder into your Godot project's `addons/` directory.
-2. In the Godot editor, open **Project → Project Settings → Plugins**.
-3. Enable the **LittleHelper** plugin.
-4. The LittleHelper dock will appear in your editor docks (usually beside the Inspector or FileSystem).
+1. Download `LittleHelper.zip` from the [GitHub Releases](https://github.com/bbs220/little-helper/releases) page (or clone the repository).
+2. Extract the `addons/LittleHelper` folder into your Godot project's `addons/` directory.
+3. In the Godot editor, open **Project → Project Settings → Plugins**.
+4. Enable the **LittleHelper** plugin.
+5. The LittleHelper dock will appear in your editor docks (usually beside the Inspector or FileSystem).
+
+### 2. Updating LittleHelper
+
+Your API keys and chat history are stored in `user://` (outside the project directory), so they are never lost during updates.
+
+- **Option A: In-Engine 1-Click Update (Recommended)**
+  1. Click the **Settings** gear icon in the LittleHelper dock.
+  2. Under **Plugin Updates**, click **Check for Updates**.
+  3. When an update is detected, click **Download & Install Update**, then reload your project or restart Godot.
+
+- **Option B: Manual ZIP Update**
+  1. In Godot, go to **Project → Project Settings → Plugins** and disable **LittleHelper**.
+  2. Delete the existing `addons/LittleHelper/` folder (or legacy `addons/little_helper/` if upgrading from < v1.2.0).
+  3. Extract the new `LittleHelper.zip` into your `addons/` directory.
+  4. Re-enable **LittleHelper** in Project Settings.
 
 ---
 
 ## 🛠️ Operating Modes
 
-Open the **Settings drawer** (gear icon in the top header) to choose your operating mode:
+Open the **Settings drawer** (gear icon in the top header) to choose between **In-Engine Chat** and **External Agent (MCP Bridge)**:
 
-### Mode 1: In-Engine Chat
-Chat directly with an AI assistant inside the dock.
+### 1. In-Engine AI Chat
+Chat directly with an AI assistant inside the dock (keeps the external MCP bridge server stopped).
 - **Supported Providers:**
   - **OpenAI:** `gpt-4o`, `gpt-4o-mini`, etc.
   - **Anthropic Claude:** `claude-3-5-sonnet-20241022`, etc.
@@ -60,8 +93,8 @@ Chat directly with an AI assistant inside the dock.
   - **Ollama (Local Offline):** `llama3`, `mistral`, `qwen2.5-coder`, etc.
   - **Custom Endpoint:** Any OpenAI-compatible server (LM Studio, LocalAI, vLLM, OpenRouter).
 
-### Mode 2: External Agent (MCP Bridge)
-Turn your Godot editor into an MCP server. External AI coding assistants can inspect and modify your project live while you work.
+### 2. External Agent (MCP Bridge)
+Starts the local TCP MCP server so external AI coding assistants can inspect and modify your project live while you work.
 
 Add the following to your agent's MCP configuration (`mcp_config.json` or `claude_desktop_config.json`):
 
@@ -71,7 +104,7 @@ Add the following to your agent's MCP configuration (`mcp_config.json` or `claud
     "godot-little-helper": {
       "command": "node",
       "args": [
-        "addons/little_helper/bridge/mcp_bridge.js"
+        "addons/LittleHelper/bridge/mcp_bridge.js"
       ],
       "env": {
         "GODOT_PORT": "9099"
@@ -81,9 +114,6 @@ Add the following to your agent's MCP configuration (`mcp_config.json` or `claud
 }
 ```
 *(Tip: You can click the **"Copy MCP Config"** button inside the LittleHelper settings drawer to copy your project's exact absolute path snippet).*
-
-### Mode 3: Dual Mode
-Both In-Engine Chat and the External MCP Bridge run concurrently.
 
 ---
 
@@ -126,6 +156,14 @@ Type `/` in the prompt input to open the command autocomplete menu:
 | `/eval` | `/eval <code>` | Evaluate a GDScript expression or code block |
 | `/clear` | `/clear` | Clear conversation history |
 
+### Editor Command Palette (`Ctrl+Shift+P`)
+
+Open Godot's Command Palette and type `LittleHelper` to trigger quick editor actions from anywhere:
+
+- **`LittleHelper: Focus Dock`** — Switches to the LittleHelper dock tab and focuses the prompt bar.
+- **`LittleHelper: Open Settings`** — Opens the LittleHelper Settings drawer.
+- **`LittleHelper: Check for Updates`** — Opens Settings and checks GitHub Releases for updates.
+
 ---
 
 ## 🧰 Registered MCP Tools
@@ -167,18 +205,22 @@ When connected via MCP, external agents have access to 24 real-time tools:
 ## 📁 Directory Structure
 
 ```text
-addons/little_helper/
+addons/LittleHelper/
 ├── plugin.cfg                  # Plugin metadata & editor registration
 ├── little_helper.gd            # Plugin lifecycle entry script
 ├── icon.svg                    # Mascot avatar & editor icon
 ├── LICENSE.txt                 # MIT License
 ├── README.md                   # Plugin documentation
+├── demo/
+│   ├── demo.gd                 # Demo scene icon loader script
+│   └── demo.tscn               # Standalone test/welcome scene (F5)
 ├── bridge/
 │   └── mcp_bridge.js           # Lightweight Node.js stdio MCP bridge
 ├── src/
 │   ├── core/
 │   │   ├── tool_registry.gd    # Central tool dispatcher & aggregator
-│   │   └── bridge_server.gd    # Localhost TCP JSON-RPC bridge server
+│   │   ├── bridge_server.gd    # Localhost TCP JSON-RPC bridge server
+│   │   └── plugin_updater.gd   # In-engine GitHub release checker & ZIP updater
 │   ├── tools/
 │   │   ├── tool_utils.gd       # Shared engine utilities & variant sanitizing
 │   │   ├── scene_tools.gd      # Scene hierarchy inspection & selection
@@ -188,8 +230,11 @@ addons/little_helper/
 │   ├── agent/
 │   │   └── llm_client.gd       # Native HTTPRequest multi-provider LLM client
 │   └── ui/
-│       ├── little_helper_dock.gd   # Dock controller & slash command handling
-│       └── little_helper_dock.tscn # Dock user interface & settings panel
+│       ├── little_helper_dock.gd   # Main dock controller & chat stream
+│       ├── little_helper_dock.tscn # Dock user interface & settings panel
+│       ├── dock_settings.gd        # Settings drawer persistence & provider presets
+│       ├── slash_commands.gd       # Slash command router & @context collector
+│       └── icon_loader.gd          # SVG icon rasterizer, cache & theme icons
 └── icons/                      # Custom vector UI icons
 ```
 
