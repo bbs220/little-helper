@@ -12,6 +12,19 @@
 
 const readline = require('node:readline');
 const net = require('node:net');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function readPluginVersion() {
+  try {
+    const cfg = fs.readFileSync(path.join(__dirname, '..', 'plugin.cfg'), 'utf8');
+    const match = cfg.match(/^\s*version\s*=\s*"([^"]+)"/m);
+    if (match && match[1]) return match[1];
+  } catch (_) {}
+  return '1.3.0';
+}
+
+const BRIDGE_VERSION = readPluginVersion();
 
 const GODOT_HOST = process.env.GODOT_HOST || '127.0.0.1';
 const portArg = process.argv.slice(2).find(arg => /^\d+$/.test(arg));
@@ -176,7 +189,7 @@ rl.on('line', async (line) => {
         },
         serverInfo: {
           name: 'little-helper-godot',
-          version: '1.0.0'
+          version: BRIDGE_VERSION
         }
       }
     });

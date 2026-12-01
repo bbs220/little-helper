@@ -90,8 +90,8 @@ func setup_ui(form_layout: VBoxContainer, icon_loader) -> void:
 func get_current_plugin_version() -> String:
 	var cfg := ConfigFile.new()
 	if cfg.load("res://addons/LittleHelper/plugin.cfg") == OK:
-		return str(cfg.get_value("plugin", "version", "1.2.0"))
-	return "1.2.0"
+		return str(cfg.get_value("plugin", "version", "1.3.0"))
+	return "1.3.0"
 
 
 func _parse_semver(ver: String) -> Array[int]:

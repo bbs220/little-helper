@@ -2,12 +2,24 @@
 extends Control
 
 const APP_ICON_PATH := "res://addons/LittleHelper/icons/app_icon.svg"
+const PLUGIN_CFG_PATH := "res://addons/LittleHelper/plugin.cfg"
 
 @onready var app_icon_rect: TextureRect = $CenterContainer/VBoxContainer/AppIcon
+@onready var title_label: Label = $CenterContainer/VBoxContainer/Title
 
 
 func _ready() -> void:
 	_load_app_icon()
+	_sync_version_title()
+
+
+func _sync_version_title() -> void:
+	if not is_instance_valid(title_label):
+		return
+	var cfg := ConfigFile.new()
+	if cfg.load(PLUGIN_CFG_PATH) == OK:
+		var ver := str(cfg.get_value("plugin", "version", "1.3.0"))
+		title_label.text = "LittleHelper v%s" % ver
 
 
 func _load_app_icon() -> void:

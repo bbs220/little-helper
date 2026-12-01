@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - Unreleased
+
+### 🔧 Changed
+- **Version & Metadata Sync**: Bumped version to `1.3.0` and made `demo.gd` and `mcp_bridge.js` read the version dynamically from `plugin.cfg` so release metadata stays in sync automatically.
+
+---
+
 ## [1.2.0] - 2026-12-01
 
 ### 🚀 Highlights
