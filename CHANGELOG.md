@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.2.0] - 2026-11-17
+## [1.2.0] - 2026-12-01
 
 ### 🚀 Highlights
 - **Session Token Usage Stats**: Track normalized per-turn and cumulative session token usage across OpenAI, Anthropic, Gemini, DeepSeek, Ollama, and Custom endpoints, plus active chat history token estimates directly from the dock header.
