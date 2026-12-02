@@ -13,6 +13,7 @@ extends MarginContainer
 @onready var message_list: VBoxContainer = $VBoxContainer/ChatScroll/MessageList
 @onready var autocomplete_box: PanelContainer = $VBoxContainer/AutocompleteBox
 @onready var autocomplete_list: ItemList = $VBoxContainer/AutocompleteBox/AutocompleteList
+@onready var context_chips_bar: HFlowContainer = $VBoxContainer/ContextChipsBar
 @onready var input_box: HBoxContainer = $VBoxContainer/InputBox
 @onready var attach_button: Button = $VBoxContainer/InputBox/AttachButton
 @onready var prompt_input: TextEdit = $VBoxContainer/InputBox/PromptInput
@@ -68,7 +69,9 @@ var _pending_script_apply: Dictionary = {}
 var _script_backups: Array[Dictionary] = []
 var _code_blocks: Array[String] = []
 var _chat_turns: Array[Dictionary] = []
+var _attached_contexts: Array[String] = []
 var _active_prompt_text: String = ""
+var _active_prompt_attachments: Array[String] = []
 var _active_prompt_hist_idx: int = -1
 var _prompt_history: Array[String] = []
 var _prompt_history_idx: int = -1
@@ -522,15 +525,17 @@ func _show_greeting() -> void:
 func _on_send_pressed() -> void:
 	if _is_busy:
 		var cancelled_prompt := _active_prompt_text
+		var cancelled_atts := _active_prompt_attachments.duplicate()
 		var cancelled_idx := _active_prompt_hist_idx
 		_active_prompt_text = ""
+		_active_prompt_attachments.clear()
 		_active_prompt_hist_idx = -1
 		if _llm_client and _llm_client.has_method("cancel_request"):
 			_llm_client.cancel_request()
 		else:
 			set_idle()
 		if not cancelled_prompt.is_empty():
-			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.")
+			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.", false, false, -1, cancelled_atts)
 		return
 	_on_prompt_submitted(prompt_input.text)
 
@@ -546,23 +551,35 @@ func _on_prompt_submitted(text: String) -> void:
 			clean_text = candidate
 	
 	_hide_autocomplete()
-	if clean_text.is_empty():
+	if clean_text.is_empty() and _attached_contexts.is_empty():
 		return
 	
-	_record_prompt_history(clean_text)
+	var attached_snapshot := _attached_contexts.duplicate()
+	var display_text := clean_text
+	if not attached_snapshot.is_empty():
+		var chip_labels: Array[String] = []
+		for tok in attached_snapshot:
+			if not clean_text.contains(tok):
+				chip_labels.append(tok)
+		if not chip_labels.is_empty():
+			var joined_chips := " ".join(chip_labels)
+			display_text = joined_chips if display_text.is_empty() else "%s\n%s" % [joined_chips, display_text]
+	
+	_record_prompt_history(clean_text if not clean_text.is_empty() else display_text)
 	_prompt_history_idx = -1
 	_prompt_draft = ""
 	prompt_input.clear()
+	_clear_context_chips()
 	_update_prompt_height()
 	
 	var mode_status := _build_mode_status_text()
-	var cmd_res: Dictionary = SlashCommands.try_execute(clean_text, mode_status)
+	var cmd_res: Dictionary = SlashCommands.try_execute(clean_text, mode_status) if not clean_text.is_empty() else {"handled": false}
 	var is_mcp_mode := is_instance_valid(mode_option) and mode_option.selected == 1
 	var hist_idx_before := -1
 	if not cmd_res.get("handled", false) and not is_mcp_mode and _llm_client and _llm_client.has_method("get_history_count"):
 		hist_idx_before = mini(_llm_client.get_history_count(), 9)
 	
-	_append_message("You", clean_text, true, "", hist_idx_before, clean_text)
+	_append_message("You", display_text, true, "", hist_idx_before, display_text, false, false, -1, attached_snapshot, clean_text)
 	
 	if cmd_res.get("handled", false):
 		match cmd_res.get("action", ""):
@@ -582,16 +599,23 @@ func _on_prompt_submitted(text: String) -> void:
 		_append_message("LittleHelper", "LittleHelper is set to [b]External Agent (MCP Bridge)[/b] mode.\n\n• Talk to your agent in your IDE (Antigravity, Cursor, Claude Desktop) to inspect & modify Godot live.\n• To chat directly in this dock using an API key or local Ollama, open Settings (gear icon) and select [b]In-Engine Chat[/b].", false)
 		return
 	
-	_dispatch_prompt_to_llm(clean_text, hist_idx_before)
+	_dispatch_prompt_to_llm(clean_text, hist_idx_before, attached_snapshot)
 
 
-func _dispatch_prompt_to_llm(prompt_text: String, hist_idx_before: int) -> void:
+func _dispatch_prompt_to_llm(prompt_text: String, hist_idx_before: int, attachments: Array[String] = []) -> void:
 	_active_prompt_text = prompt_text
+	_active_prompt_attachments = attachments.duplicate()
 	_active_prompt_hist_idx = hist_idx_before
 	if _llm_client:
-		_llm_client.send_chat(prompt_text + SlashCommands.gather_prompt_context(prompt_text))
+		var context_query := prompt_text
+		for tok in attachments:
+			if not context_query.contains(tok):
+				context_query += (" " + tok) if not context_query.is_empty() else tok
+		var base_prompt := prompt_text if not prompt_text.is_empty() else "Please review the attached context: %s" % ", ".join(attachments)
+		_llm_client.send_chat(base_prompt + SlashCommands.gather_prompt_context(context_query))
 	else:
 		_active_prompt_text = ""
+		_active_prompt_attachments.clear()
 		_active_prompt_hist_idx = -1
 		_append_message("LittleHelper", "[color=#ff6666]Error: LLM client is not initialized.[/color]", false)
 
@@ -608,19 +632,23 @@ func _build_mode_status_text() -> String:
 func _on_llm_response(text: String) -> void:
 	set_idle()
 	var prompt_used := _active_prompt_text
+	var atts_used := _active_prompt_attachments.duplicate()
 	var hist_idx := _active_prompt_hist_idx
 	_active_prompt_text = ""
+	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
-	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true)
+	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true, -1, atts_used)
 
 
 func _on_llm_error(error_msg: String) -> void:
 	set_error("Request error")
 	var prompt_used := _active_prompt_text
+	var atts_used := _active_prompt_attachments.duplicate()
 	var hist_idx := _active_prompt_hist_idx
 	_active_prompt_text = ""
+	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
-	_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg)
+	_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used)
 	get_tree().create_timer(4.0).timeout.connect(func():
 		if is_instance_valid(self):
 			set_idle()
@@ -638,7 +666,9 @@ func _on_clear_pressed() -> void:
 	_clear_message_list()
 	_code_blocks.clear()
 	_chat_turns.clear()
+	_clear_context_chips()
 	_active_prompt_text = ""
+	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
 	set_idle()
 	if _llm_client:
@@ -718,12 +748,14 @@ func _apply_scroll_to_bottom() -> void:
 		chat_scroll.scroll_vertical = int(ceilf(vbar.max_value))
 
 
-func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1) -> void:
+func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1, attachments: Array[String] = [], edit_text: String = "") -> void:
 	var copy_text := raw_copy if not raw_copy.is_empty() else message
 	var resolved_ts := timestamp if timestamp >= 0 else (int(Time.get_unix_time_from_system()) if show_actions else 0)
 	var turn := {
 		"sender": sender,
 		"message": message,
+		"edit_text": edit_text if not edit_text.is_empty() or not attachments.is_empty() else message,
+		"attachments": attachments.duplicate(),
 		"raw_copy": copy_text,
 		"show_actions": show_actions,
 		"retry_prompt": retry_prompt,
@@ -864,7 +896,10 @@ func _retry_message_turn(turn_idx: int) -> void:
 		return
 	var turn := _chat_turns[turn_idx]
 	var prompt_to_retry := str(turn.get("retry_prompt", "")).strip_edges()
-	if prompt_to_retry.is_empty():
+	var atts_to_retry: Array[String] = []
+	for a in turn.get("attachments", []):
+		atts_to_retry.append(str(a))
+	if prompt_to_retry.is_empty() and atts_to_retry.is_empty():
 		return
 	var hist_idx := int(turn.get("llm_history_index", -1))
 	if hist_idx >= 0 and _llm_client and _llm_client.has_method("truncate_history"):
@@ -872,7 +907,7 @@ func _retry_message_turn(turn_idx: int) -> void:
 	_chat_turns = _chat_turns.slice(0, turn_idx)
 	_rebuild_chat_history()
 	var next_hist_idx: int = int(_llm_client.get_history_count()) if _llm_client and _llm_client.has_method("get_history_count") else -1
-	_dispatch_prompt_to_llm(prompt_to_retry, mini(next_hist_idx, 9) if next_hist_idx >= 0 else -1)
+	_dispatch_prompt_to_llm(prompt_to_retry, mini(next_hist_idx, 9) if next_hist_idx >= 0 else -1, atts_to_retry)
 
 
 func _edit_message_turn(turn_idx: int) -> void:
@@ -881,7 +916,8 @@ func _edit_message_turn(turn_idx: int) -> void:
 	var turn := _chat_turns[turn_idx]
 	if str(turn.get("sender", "")) != "You":
 		return
-	var prompt_to_edit := str(turn.get("message", ""))
+	var prompt_to_edit := str(turn.get("edit_text", turn.get("message", "")))
+	var saved_atts: Array = turn.get("attachments", [])
 	var hist_idx := int(turn.get("llm_history_index", -1))
 	if hist_idx >= 0 and _llm_client and _llm_client.has_method("truncate_history"):
 		_llm_client.truncate_history(hist_idx)
@@ -889,6 +925,9 @@ func _edit_message_turn(turn_idx: int) -> void:
 	_rebuild_chat_history()
 	if _chat_turns.is_empty():
 		_show_greeting()
+	_clear_context_chips()
+	for a in saved_atts:
+		_add_context_chip(str(a), false)
 	_prompt_history_idx = -1
 	_prompt_draft = ""
 	_is_navigating_history = true
@@ -1193,11 +1232,11 @@ func _on_attach_button_pressed() -> void:
 
 func _on_attach_menu_id_pressed(id: int) -> void:
 	match id:
-		0: _insert_mention("@script")
-		1: _insert_mention("@node")
-		2: _insert_mention("@tree")
-		3: _insert_mention("@docs")
-		4: _insert_mention("@logs")
+		0: _add_context_chip("@script")
+		1: _add_context_chip("@node")
+		2: _add_context_chip("@tree")
+		3: _add_context_chip("@docs")
+		4: _add_context_chip("@logs")
 		5: _open_file_dialog()
 		6:
 			prompt_input.text = "/"
@@ -1207,18 +1246,116 @@ func _on_attach_menu_id_pressed(id: int) -> void:
 			_update_autocomplete("/")
 
 
-func _insert_mention(mention: String) -> void:
-	var cur := prompt_input.text
-	if cur.is_empty():
-		prompt_input.text = mention + " "
-	else:
-		if not (cur.ends_with(" ") or cur.ends_with("\n") or cur.ends_with("\t")):
-			prompt_input.text += " "
-		prompt_input.text += mention + " "
-	_set_caret_offset(prompt_input.text.length())
-	_update_prompt_height()
-	prompt_input.grab_focus()
+func _add_context_chip(token: String, focus_prompt: bool = true) -> void:
+	var clean := token.strip_edges()
+	if clean.is_empty():
+		return
+	if not _attached_contexts.has(clean):
+		_attached_contexts.append(clean)
+		_rebuild_context_chips_bar()
 	_hide_autocomplete()
+	if focus_prompt and is_instance_valid(prompt_input):
+		prompt_input.grab_focus()
+
+
+func _remove_context_chip(token: String) -> void:
+	var idx := _attached_contexts.find(token)
+	if idx != -1:
+		_attached_contexts.remove_at(idx)
+		_rebuild_context_chips_bar()
+
+
+func _clear_context_chips() -> void:
+	_attached_contexts.clear()
+	_rebuild_context_chips_bar()
+
+
+func _rebuild_context_chips_bar() -> void:
+	if not is_instance_valid(context_chips_bar):
+		return
+	for ch in context_chips_bar.get_children():
+		context_chips_bar.remove_child(ch)
+		ch.queue_free()
+	if _attached_contexts.is_empty():
+		context_chips_bar.visible = false
+		return
+	var colors := _get_bubble_theme_colors()
+	for tok in _attached_contexts:
+		context_chips_bar.add_child(_build_context_chip_pill(tok, colors))
+	context_chips_bar.visible = true
+
+
+func _build_context_chip_pill(token: String, theme_colors: Dictionary) -> PanelContainer:
+	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
+	var dark_1: Color = theme_colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
+	var border: Color = theme_colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
+	
+	var pill := PanelContainer.new()
+	pill.tooltip_text = token
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg.lerp(dark_1, 0.35)
+	sb.border_color = Color(border.r, border.g, border.b, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 4
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	pill.add_theme_stylebox_override("panel", sb)
+	
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 4)
+	pill.add_child(hbox)
+	
+	var icon_tex := _get_svg_icon(_get_chip_icon_path(token), 12)
+	if icon_tex:
+		var icon_rect := TextureRect.new()
+		icon_rect.custom_minimum_size = Vector2(12, 12)
+		icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon_rect.modulate = Color(0.55, 0.80, 0.98, 0.95)
+		icon_rect.texture = icon_tex
+		hbox.add_child(icon_rect)
+	
+	var lbl := Label.new()
+	lbl.text = token.get_file() if token.begins_with("res://") else token
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98, 0.95))
+	hbox.add_child(lbl)
+	
+	var rm_btn := Button.new()
+	rm_btn.name = "RemoveChip"
+	rm_btn.flat = true
+	rm_btn.tooltip_text = "Remove %s" % token
+	rm_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	rm_btn.custom_minimum_size = Vector2(16, 16)
+	var empty_sb := StyleBoxEmpty.new()
+	rm_btn.add_theme_stylebox_override("normal", empty_sb)
+	rm_btn.add_theme_stylebox_override("hover", empty_sb)
+	rm_btn.add_theme_stylebox_override("pressed", empty_sb)
+	rm_btn.add_theme_stylebox_override("focus", empty_sb)
+	var x_tex := _get_svg_icon(IconLoader.CROSS_SVG, 10)
+	if x_tex:
+		rm_btn.icon = x_tex
+		rm_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	else:
+		rm_btn.text = "x"
+	rm_btn.add_theme_color_override("icon_normal_color", Color(0.72, 0.78, 0.86, 0.65))
+	rm_btn.add_theme_color_override("icon_hover_color", Color(1.0, 0.55, 0.55, 1.0))
+	rm_btn.pressed.connect(_remove_context_chip.bind(token))
+	hbox.add_child(rm_btn)
+	
+	return pill
+
+
+func _get_chip_icon_path(token: String) -> String:
+	match token:
+		"@script": return IconLoader.SCRIPT_SVG
+		"@node": return IconLoader.NODE_SVG
+		"@tree": return IconLoader.TREE_SVG
+		"@docs": return IconLoader.BOOK_SVG
+		"@logs": return IconLoader.TERMINAL_SVG
+		_: return IconLoader.SCRIPT_SVG if token.ends_with(".gd") else IconLoader.FOLDER_SVG
 
 
 func _open_file_dialog() -> void:
@@ -1228,7 +1365,7 @@ func _open_file_dialog() -> void:
 		_file_dialog.access = FileDialog.ACCESS_RESOURCES
 		_file_dialog.title = "Select File to Attach"
 		_file_dialog.filters = PackedStringArray(["*.gd ; GDScript", "*.tscn ; Scene", "*.tres ; Resource", "*.json, *.cfg, *.txt, *.md ; Text Data", "* ; All Files"])
-		_file_dialog.file_selected.connect(func(path: String): _insert_mention(path))
+		_file_dialog.file_selected.connect(func(path: String): _add_context_chip(path))
 		add_child(_file_dialog)
 	_file_dialog.popup_centered_ratio(0.65)
 

@@ -171,6 +171,13 @@ focus_mode = 0
 theme_override_styles/panel = SubResource("StyleBoxEmpty_k6p1g")
 metadata/_edit_lock_ = true
 
+[node name="ContextChipsBar" type="HFlowContainer" parent="VBoxContainer" unique_id=1892341011]
+visible = false
+layout_mode = 2
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 4
+metadata/_edit_lock_ = true
+
 [node name="InputBox" type="HBoxContainer" parent="VBoxContainer" unique_id=894434564]
 layout_mode = 2
 metadata/_edit_lock_ = true
