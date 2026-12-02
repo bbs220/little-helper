@@ -161,22 +161,21 @@ static func _create_user_row(
 	return row
 
 
-static func _create_ai_row(
-	turn_idx: int,
-	turn: Dictionary,
-	formatted_body: String,
-	theme_colors: Dictionary,
-	icons: RefCounted,
-	_host: Control,
-	meta_cb: Callable,
-	retry_cb: Callable,
-	copy_cb: Callable,
-	segments: Array = [],
-	show_timestamps: bool = true,
-	starter_cb: Callable = Callable()
-) -> HBoxContainer:
+static func create_streaming_ai_row(theme_colors: Dictionary, meta_cb: Callable) -> Dictionary:
+	var shell := _create_ai_shell("AiStreamingTurn", theme_colors)
+	var row: HBoxContainer = shell["row"]
+	var vbox: VBoxContainer = shell["vbox"]
+	var rtl := _make_body_rtl("", meta_cb)
+	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rtl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rtl.add_theme_constant_override("line_separation", 2)
+	vbox.add_child(rtl)
+	return {"row": row, "rtl": rtl}
+
+
+static func _create_ai_shell(row_name: String, theme_colors: Dictionary) -> Dictionary:
 	var row := HBoxContainer.new()
-	row.name = "AiTurn_%d" % turn_idx
+	row.name = row_name
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.alignment = BoxContainer.ALIGNMENT_BEGIN
 	row.set_meta("bubble_kind", "ai")
@@ -218,6 +217,28 @@ static func _create_ai_row(
 	name_lbl.add_theme_color_override("font_color", Color(0.45, 0.80, 0.98, 0.95))
 	header.add_child(name_lbl)
 	vbox.add_child(header)
+	
+	return {"row": row, "col": col, "vbox": vbox}
+
+
+static func _create_ai_row(
+	turn_idx: int,
+	turn: Dictionary,
+	formatted_body: String,
+	theme_colors: Dictionary,
+	icons: RefCounted,
+	_host: Control,
+	meta_cb: Callable,
+	retry_cb: Callable,
+	copy_cb: Callable,
+	segments: Array = [],
+	show_timestamps: bool = true,
+	starter_cb: Callable = Callable()
+) -> HBoxContainer:
+	var shell := _create_ai_shell("AiTurn_%d" % turn_idx, theme_colors)
+	var row: HBoxContainer = shell["row"]
+	var col: VBoxContainer = shell["col"]
+	var vbox: VBoxContainer = shell["vbox"]
 	
 	if not segments.is_empty():
 		for seg in segments:

@@ -73,6 +73,11 @@ var _attached_contexts: Array[String] = []
 var _active_prompt_text: String = ""
 var _active_prompt_attachments: Array[String] = []
 var _active_prompt_hist_idx: int = -1
+var _streaming_row: Control = null
+var _streaming_rtl: RichTextLabel = null
+var _streaming_text: String = ""
+var _last_stream_render_msec: int = -1000
+const STREAM_RENDER_INTERVAL_MSEC := 65
 var _prompt_history: Array[String] = []
 var _prompt_history_idx: int = -1
 var _prompt_draft: String = ""
@@ -126,6 +131,7 @@ func _ready() -> void:
 		_llm_client = LLMClient.new()
 		add_child(_llm_client)
 		_llm_client.response_received.connect(_on_llm_response)
+		_llm_client.stream_chunk.connect(_on_llm_stream_chunk)
 		_llm_client.request_failed.connect(_on_llm_error)
 		_llm_client.status_changed.connect(_on_llm_status_changed)
 		_llm_client.usage_updated.connect(_on_llm_usage_updated)
@@ -524,6 +530,8 @@ func _show_greeting() -> void:
 
 func _on_send_pressed() -> void:
 	if _is_busy:
+		var partial_text := _streaming_text.strip_edges()
+		_clear_streaming_bubble()
 		var cancelled_prompt := _active_prompt_text
 		var cancelled_atts := _active_prompt_attachments.duplicate()
 		var cancelled_idx := _active_prompt_hist_idx
@@ -534,7 +542,10 @@ func _on_send_pressed() -> void:
 			_llm_client.cancel_request()
 		else:
 			set_idle()
-		if not cancelled_prompt.is_empty():
+		if not partial_text.is_empty():
+			var cancelled_md := partial_text + "\n\n*[Cancelled]*"
+			_append_message("LittleHelper", cancelled_md, true, cancelled_prompt, cancelled_idx, partial_text, false, true, -1, cancelled_atts)
+		elif not cancelled_prompt.is_empty():
 			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.", false, false, -1, cancelled_atts)
 		return
 	_on_prompt_submitted(prompt_input.text)
@@ -629,8 +640,49 @@ func _build_mode_status_text() -> String:
 	return mode_name
 
 
+func _clear_streaming_bubble() -> void:
+	if is_instance_valid(_streaming_row):
+		var parent := _streaming_row.get_parent()
+		if is_instance_valid(parent):
+			parent.remove_child(_streaming_row)
+		_streaming_row.queue_free()
+	_streaming_row = null
+	_streaming_rtl = null
+	_streaming_text = ""
+	_last_stream_render_msec = -1000
+
+
+func _on_llm_stream_chunk(_delta_text: String, full_text: String) -> void:
+	_streaming_text = full_text
+	if not is_instance_valid(message_list):
+		return
+	var is_new := false
+	if not is_instance_valid(_streaming_row) or not is_instance_valid(_streaming_rtl):
+		var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked)
+		_streaming_row = created["row"]
+		_streaming_rtl = created["rtl"]
+		_hide_starter_chips()
+		message_list.add_child(_streaming_row)
+		is_new = true
+	
+	var now_msec := Time.get_ticks_msec()
+	if not is_new and (now_msec - _last_stream_render_msec) < STREAM_RENDER_INTERVAL_MSEC:
+		return
+	_render_streaming_text(now_msec)
+
+
+func _render_streaming_text(now_msec: int) -> void:
+	if not is_instance_valid(_streaming_rtl):
+		return
+	_last_stream_render_msec = now_msec
+	var md_res := MarkdownRenderer.render(_streaming_text, _code_blocks.size())
+	_streaming_rtl.text = str(md_res.get("bbcode", ""))
+	_scroll_to_bottom()
+
+
 func _on_llm_response(text: String) -> void:
 	set_idle()
+	_clear_streaming_bubble()
 	var prompt_used := _active_prompt_text
 	var atts_used := _active_prompt_attachments.duplicate()
 	var hist_idx := _active_prompt_hist_idx
@@ -642,13 +694,19 @@ func _on_llm_response(text: String) -> void:
 
 func _on_llm_error(error_msg: String) -> void:
 	set_error("Request error")
+	var partial_text := _streaming_text.strip_edges()
+	_clear_streaming_bubble()
 	var prompt_used := _active_prompt_text
 	var atts_used := _active_prompt_attachments.duplicate()
 	var hist_idx := _active_prompt_hist_idx
 	_active_prompt_text = ""
 	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
-	_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used)
+	if not partial_text.is_empty():
+		var err_md := partial_text + "\n\n> *Stream interrupted: %s*" % error_msg
+		_append_message("LittleHelper", err_md, true, prompt_used, hist_idx, partial_text, false, true, -1, atts_used)
+	else:
+		_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used)
 	get_tree().create_timer(4.0).timeout.connect(func():
 		if is_instance_valid(self):
 			set_idle()
@@ -663,6 +721,7 @@ func _on_llm_status_changed(busy: bool, msg: String) -> void:
 
 
 func _on_clear_pressed() -> void:
+	_clear_streaming_bubble()
 	_clear_message_list()
 	_code_blocks.clear()
 	_chat_turns.clear()
@@ -678,6 +737,10 @@ func _on_clear_pressed() -> void:
 
 
 func _clear_message_list() -> void:
+	_streaming_row = null
+	_streaming_rtl = null
+	_streaming_text = ""
+	_last_stream_render_msec = -1000
 	if not is_instance_valid(message_list):
 		return
 	for child in message_list.get_children():

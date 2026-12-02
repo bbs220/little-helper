@@ -3,14 +3,31 @@ class_name LittleHelperLLMClient
 extends Node
 
 signal response_received(text: String)
+signal stream_chunk(delta_text: String, full_text: String)
 signal request_failed(error_message: String)
 signal status_changed(is_busy: bool, message: String)
 signal usage_updated(last_usage: Dictionary, session_usage: Dictionary)
 
 const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
 const HISTORY_FILE_PATH := "user://little_helper_chat_history.json"
+const StreamParser = preload("res://addons/LittleHelper/src/agent/stream_parser.gd")
+const STREAM_IDLE_TIMEOUT_SEC := 60.0
 
 var _http_request: HTTPRequest = null
+var _http_client: HTTPClient = null
+var _stream_parser = null
+var _is_streaming: bool = false
+var _stream_url_info: Dictionary = {}
+var _stream_headers: PackedStringArray = []
+var _stream_body: String = ""
+var _stream_request_sent: bool = false
+var _stream_has_response: bool = false
+var _stream_has_seen_body: bool = false
+var _stream_status_code: int = 0
+var _stream_content_type: String = ""
+var _stream_is_raw_buffer: bool = false
+var _stream_raw_bytes: PackedByteArray = PackedByteArray()
+var _stream_idle_elapsed: float = 0.0
 var _history: Array[Dictionary] = [] # Array of {"role": "user"|"assistant", "content": "..."}
 var _current_provider: int = 0
 var _cancelled: bool = false
@@ -22,6 +39,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	set_process(false)
 	if not _http_request:
 		_http_request = HTTPRequest.new()
 		_http_request.name = "HTTPRequest"
@@ -141,8 +159,11 @@ func send_chat(user_prompt: String) -> void:
 			body_dict = {
 				"model": model,
 				"messages": _build_api_messages(sys_prompt),
-				"temperature": temperature
+				"temperature": temperature,
+				"stream": true
 			}
+			if provider == 0 or provider == 3:
+				body_dict["stream_options"] = {"include_usage": true}
 			if url.is_empty():
 				url = "https://api.openai.com/v1/chat/completions" if provider == 0 else "https://api.deepseek.com/v1/chat/completions"
 		
@@ -156,7 +177,8 @@ func send_chat(user_prompt: String) -> void:
 				"system": sys_prompt,
 				"messages": _build_api_messages(),
 				"max_tokens": 2048,
-				"temperature": temperature
+				"temperature": temperature,
+				"stream": true
 			}
 			if url.is_empty():
 				url = "https://api.anthropic.com/v1/messages"
@@ -166,10 +188,15 @@ func send_chat(user_prompt: String) -> void:
 			var clean_model := model.trim_prefix("models/").strip_edges()
 			if clean_model.is_empty():
 				clean_model = "gemini-flash-lite-latest"
-			if url.is_empty() or not url.contains(":generateContent"):
-				url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s" % [clean_model, api_key]
-			elif not url.contains("key="):
-				url += ("&key=" if url.contains("?") else "?key=") + api_key
+			if url.is_empty() or (not url.contains(":generateContent") and not url.contains(":streamGenerateContent")):
+				url = "https://generativelanguage.googleapis.com/v1beta/models/%s:streamGenerateContent?alt=sse&key=%s" % [clean_model, api_key]
+			else:
+				if url.contains(":generateContent"):
+					url = url.replace(":generateContent", ":streamGenerateContent")
+				if url.contains(":streamGenerateContent") and not url.contains("alt=sse"):
+					url += ("&alt=sse" if url.contains("?") else "?alt=sse")
+				if not url.contains("key="):
+					url += ("&key=" if url.contains("?") else "?key=") + api_key
 			
 			var contents := []
 			for m in _history:
@@ -199,7 +226,7 @@ func send_chat(user_prompt: String) -> void:
 				body_dict = {
 					"model": model,
 					"messages": _build_api_messages(sys_prompt),
-					"stream": false,
+					"stream": true,
 					"options": {"temperature": temperature}
 				}
 			else:
@@ -207,23 +234,212 @@ func send_chat(user_prompt: String) -> void:
 				body_dict = {
 					"model": model,
 					"messages": _build_api_messages(sys_prompt),
-					"temperature": temperature
+					"temperature": temperature,
+					"stream": true
 				}
 	
 	_apply_thinking_config(body_dict, provider, model, thinking_level, url)
 	
 	var json_body := JSON.stringify(body_dict)
-	var err := _http_request.request(url, headers, HTTPClient.METHOD_POST, json_body)
-	if err != OK:
-		status_changed.emit(false, "")
-		request_failed.emit("Failed to send HTTP request (error code %d). Check network/endpoint." % err)
+	_start_stream_request(url, headers, json_body)
 
 
 func cancel_request() -> void:
 	_cancelled = true
+	if _is_streaming:
+		_cleanup_stream()
 	if is_instance_valid(_http_request):
 		_http_request.cancel_request()
 	status_changed.emit(false, "")
+
+
+func _start_stream_request(url: String, headers: PackedStringArray, json_body: String) -> void:
+	_cleanup_stream()
+	var parsed: Dictionary = StreamParser.parse_url(url)
+	var host: String = str(parsed.get("host", ""))
+	if host.is_empty():
+		status_changed.emit(false, "")
+		request_failed.emit("Invalid endpoint URL: '%s'." % url)
+		return
+	
+	if not _http_client:
+		_http_client = HTTPClient.new()
+	
+	var req_headers := headers.duplicate()
+	var has_accept := false
+	for h in req_headers:
+		if h.to_lower().begins_with("accept:"):
+			has_accept = true
+			break
+	if not has_accept:
+		req_headers.append("Accept: text/event-stream, application/x-ndjson, application/json")
+	
+	_stream_parser = StreamParser.new(_current_provider, url)
+	_stream_url_info = parsed
+	_stream_headers = req_headers
+	_stream_body = json_body
+	_stream_request_sent = false
+	_stream_has_response = false
+	_stream_has_seen_body = false
+	_stream_status_code = 0
+	_stream_content_type = ""
+	_stream_is_raw_buffer = false
+	_stream_raw_bytes = PackedByteArray()
+	_stream_idle_elapsed = 0.0
+	
+	var use_tls: bool = bool(parsed.get("use_tls", false))
+	var port: int = int(parsed.get("port", 80))
+	var tls_opts: TLSOptions = TLSOptions.client() if use_tls else null
+	var err := _http_client.connect_to_host(host, port, tls_opts)
+	if err != OK:
+		status_changed.emit(false, "")
+		request_failed.emit("Failed to connect to %s:%d (error code %d)." % [host, port, err])
+		return
+	
+	_is_streaming = true
+	set_process(true)
+
+
+func _cleanup_stream() -> void:
+	_is_streaming = false
+	set_process(false)
+	if _http_client:
+		_http_client.close()
+	_stream_request_sent = false
+	_stream_has_response = false
+	_stream_has_seen_body = false
+
+
+func _fail_stream(error_msg: String) -> void:
+	_cleanup_stream()
+	if _cancelled:
+		_cancelled = false
+		return
+	status_changed.emit(false, "")
+	request_failed.emit(error_msg)
+
+
+func _process(delta: float) -> void:
+	if not _is_streaming or not _http_client:
+		set_process(false)
+		return
+	if _cancelled:
+		_cleanup_stream()
+		_cancelled = false
+		return
+	
+	_stream_idle_elapsed += delta
+	if _stream_idle_elapsed >= STREAM_IDLE_TIMEOUT_SEC:
+		_fail_stream("LLM request timed out waiting for response data.")
+		return
+	
+	var poll_err := _http_client.poll()
+	if poll_err != OK:
+		_fail_stream("HTTP stream poll error (%d)." % poll_err)
+		return
+	
+	var st := _http_client.get_status()
+	match st:
+		HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING, HTTPClient.STATUS_REQUESTING:
+			return
+		HTTPClient.STATUS_CONNECTED:
+			if not _stream_request_sent:
+				var path: String = str(_stream_url_info.get("path", "/"))
+				var req_err := _http_client.request(HTTPClient.METHOD_POST, path, _stream_headers, _stream_body)
+				if req_err != OK:
+					_fail_stream("Failed to send HTTP request (error code %d)." % req_err)
+					return
+				_stream_request_sent = true
+				_stream_idle_elapsed = 0.0
+			elif _stream_has_response or _stream_has_seen_body:
+				_finish_stream()
+			elif _http_client.has_response():
+				_read_stream_headers()
+				_finish_stream()
+		HTTPClient.STATUS_BODY:
+			if not _stream_has_response and _http_client.has_response():
+				_read_stream_headers()
+			_stream_has_seen_body = true
+			while _http_client.get_status() == HTTPClient.STATUS_BODY:
+				var chunk: PackedByteArray = _http_client.read_response_body_chunk()
+				if chunk.is_empty():
+					break
+				_stream_idle_elapsed = 0.0
+				_process_stream_chunk(chunk)
+			var after_st := _http_client.get_status()
+			if after_st == HTTPClient.STATUS_CONNECTED or after_st == HTTPClient.STATUS_DISCONNECTED:
+				_finish_stream()
+		HTTPClient.STATUS_DISCONNECTED:
+			if _stream_has_seen_body or _stream_has_response:
+				_finish_stream()
+			else:
+				_fail_stream("Connection closed by server before response.")
+		HTTPClient.STATUS_CANT_RESOLVE:
+			_fail_stream("Could not resolve host '%s'." % str(_stream_url_info.get("host", "")))
+		HTTPClient.STATUS_CANT_CONNECT, HTTPClient.STATUS_CONNECTION_ERROR:
+			_fail_stream("Connection error talking to '%s'." % str(_stream_url_info.get("host", "")))
+		HTTPClient.STATUS_TLS_HANDSHAKE_ERROR:
+			_fail_stream("TLS handshake failed for '%s'." % str(_stream_url_info.get("host", "")))
+
+
+func _read_stream_headers() -> void:
+	_stream_has_response = true
+	_stream_status_code = _http_client.get_response_code()
+	var hdrs := _http_client.get_response_headers_as_dictionary()
+	_stream_content_type = ""
+	for k in hdrs.keys():
+		if str(k).to_lower() == "content-type":
+			_stream_content_type = str(hdrs[k]).to_lower()
+			break
+	if _stream_status_code < 200 or _stream_status_code >= 300:
+		_stream_is_raw_buffer = true
+	elif _stream_content_type.contains("application/json") and not _stream_content_type.contains("event-stream") and not _stream_content_type.contains("ndjson"):
+		_stream_is_raw_buffer = true
+	else:
+		_stream_is_raw_buffer = false
+
+
+func _process_stream_chunk(chunk: PackedByteArray) -> void:
+	if _stream_is_raw_buffer:
+		_stream_raw_bytes.append_array(chunk)
+		return
+	if _stream_parser:
+		var delta_text: String = _stream_parser.feed_bytes(chunk)
+		if not delta_text.is_empty():
+			stream_chunk.emit(delta_text, _stream_parser.accumulated_text)
+
+
+func _finish_stream() -> void:
+	var status_code := _stream_status_code
+	var is_raw := _stream_is_raw_buffer
+	var raw_bytes := _stream_raw_bytes
+	var parser = _stream_parser
+	_cleanup_stream()
+	if _cancelled:
+		_cancelled = false
+		return
+	
+	status_changed.emit(false, "")
+	if status_code < 200 or status_code >= 300:
+		var err_body := raw_bytes.get_string_from_utf8()
+		request_failed.emit("API Error %d: %s" % [status_code, _extract_error_detail(err_body)])
+		return
+	
+	if is_raw:
+		_parse_and_finalize_json(raw_bytes.get_string_from_utf8())
+		return
+	
+	if parser:
+		var tail: String = parser.flush()
+		if not tail.is_empty():
+			stream_chunk.emit(tail, parser.accumulated_text)
+		var reply_text: String = parser.accumulated_text
+		if reply_text.is_empty():
+			request_failed.emit("Received empty response from LLM.")
+			return
+		_finalize_success(reply_text, parser.usage)
+	else:
+		request_failed.emit("Stream parser was not initialized.")
 
 
 func _on_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -243,6 +459,10 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		request_failed.emit(err_msg)
 		return
 	
+	_parse_and_finalize_json(body_text)
+
+
+func _parse_and_finalize_json(body_text: String) -> void:
 	var json := JSON.new()
 	var parse_err := json.parse(body_text)
 	if parse_err != OK:
@@ -259,6 +479,11 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		request_failed.emit("Received empty response from LLM.")
 		return
 	
+	var turn_usage := _extract_usage(data, _current_provider)
+	_finalize_success(reply_text, turn_usage)
+
+
+func _finalize_success(reply_text: String, turn_usage: Dictionary) -> void:
 	_history.append({
 		"role": "assistant",
 		"content": reply_text,
@@ -266,8 +491,7 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 	})
 	save_history()
 	
-	var turn_usage := _extract_usage(data, _current_provider)
-	_last_usage = turn_usage
+	_last_usage = turn_usage.duplicate()
 	_session_usage["prompt_tokens"] = int(_session_usage.get("prompt_tokens", 0)) + int(turn_usage.get("prompt_tokens", 0))
 	_session_usage["completion_tokens"] = int(_session_usage.get("completion_tokens", 0)) + int(turn_usage.get("completion_tokens", 0))
 	_session_usage["total_tokens"] = int(_session_usage.get("total_tokens", 0)) + int(turn_usage.get("total_tokens", 0))
