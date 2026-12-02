@@ -119,7 +119,7 @@ Add the following to your agent's MCP configuration (`mcp_config.json` or `claud
 
 ## 📎 Context Mentions (`@`) & Attachments (`+`)
 
-LittleHelper features a modern, auto-expanding multi-line prompt interface (`Enter` to send, `Shift+Enter` for a new line, and `Stop` to cancel active requests):
+LittleHelper features a modern, auto-expanding multi-line prompt interface (`Enter` to send, `Shift+Enter` for a new line, `Up`/`Down` or `Alt+Up`/`Down` to recall prompt history, and `Stop` to cancel active requests):
 
 * **`+` Attach Button:** Click the `+` button beside the prompt to instantly attach the active script, selected node, scene hierarchy, debug logs, or browse project files (`.gd`, `.tscn`, `.tres`).
 * **`@` Mentions:** Type `@` anywhere in your message to trigger the context autocomplete menu:

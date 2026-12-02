@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✨ Added
 - **Multi-Line Prompt Box & Request Cancel**: Upgraded the dock prompt input to an auto-expanding multi-line `TextEdit` (`Enter` to send, `Shift+Enter` for newline) and turned `Send` into a `Stop` button while requests are active.
+- **Prompt History Recall**: Cycle through previously sent prompts using `Up`/`Down` on an empty prompt (or `Alt+Up`/`Alt+Down` anytime) while preserving your active draft.
 
 ### 🔧 Changed
 - **Clean-Replace Auto-Updater**: `plugin_updater.gd` now validates ZIP contents before extraction and prunes obsolete/deleted files and empty directories inside `addons/LittleHelper/` (preserving active `.uid`/`.import` sidecars).

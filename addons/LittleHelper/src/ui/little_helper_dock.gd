@@ -60,6 +60,10 @@ var _spin_tween: Tween = null
 var _attach_popup: PopupMenu = null
 var _file_dialog: FileDialog = null
 var _code_blocks: Array[String] = []
+var _prompt_history: Array[String] = []
+var _prompt_history_idx: int = -1
+var _prompt_draft: String = ""
+var _is_navigating_history: bool = false
 
 var thinking_level_option: OptionButton = null
 var custom_instructions_edit: TextEdit = null
@@ -300,6 +304,8 @@ func set_error(message: String = "Error") -> void:
 
 
 func _on_prompt_text_changed() -> void:
+	if not _is_navigating_history:
+		_prompt_history_idx = -1
 	_update_prompt_height()
 	_update_autocomplete()
 
@@ -388,9 +394,15 @@ func _on_prompt_gui_input(event: InputEvent) -> void:
 			if autocomplete_box.visible:
 				_navigate_autocomplete(-1)
 				prompt_input.accept_event()
+			elif _should_navigate_prompt_history(-1, event.alt_pressed):
+				_navigate_prompt_history(-1)
+				prompt_input.accept_event()
 		KEY_DOWN:
 			if autocomplete_box.visible:
 				_navigate_autocomplete(1)
+				prompt_input.accept_event()
+			elif _should_navigate_prompt_history(1, event.alt_pressed):
+				_navigate_prompt_history(1)
 				prompt_input.accept_event()
 		KEY_TAB:
 			if autocomplete_box.visible and autocomplete_list.item_count > 0:
@@ -482,6 +494,9 @@ func _on_prompt_submitted(text: String) -> void:
 	if clean_text.is_empty():
 		return
 	
+	_record_prompt_history(clean_text)
+	_prompt_history_idx = -1
+	_prompt_draft = ""
 	prompt_input.clear()
 	_update_prompt_height()
 	_append_message("You", clean_text)
@@ -741,7 +756,58 @@ func _restore_chat_history() -> void:
 			var ctx_pos := content.find("\n\n[Active Editor Context]")
 			if ctx_pos != -1:
 				content = content.substr(0, ctx_pos)
+			_record_prompt_history(content)
 		_append_message(sender, content)
+
+
+func _record_prompt_history(prompt_text: String) -> void:
+	var trimmed := prompt_text.strip_edges()
+	if trimmed.is_empty():
+		return
+	if _prompt_history.is_empty() or _prompt_history[_prompt_history.size() - 1] != trimmed:
+		_prompt_history.append(trimmed)
+	if _prompt_history.size() > 50:
+		_prompt_history.pop_front()
+
+
+func _should_navigate_prompt_history(direction: int, alt_pressed: bool) -> bool:
+	if _prompt_history.is_empty():
+		return false
+	if alt_pressed:
+		return true
+	if direction < 0:
+		return prompt_input.text.is_empty() or (_prompt_history_idx != -1 and prompt_input.get_caret_line() == 0)
+	return _prompt_history_idx != -1 and prompt_input.get_caret_line() >= prompt_input.get_line_count() - 1
+
+
+func _navigate_prompt_history(direction: int) -> void:
+	if _prompt_history.is_empty():
+		return
+	if _prompt_history_idx == -1:
+		if direction > 0:
+			return
+		_prompt_draft = prompt_input.text
+		_prompt_history_idx = _prompt_history.size() - 1
+	else:
+		var next_idx := _prompt_history_idx + direction
+		if next_idx < 0:
+			_prompt_history_idx = 0
+		elif next_idx >= _prompt_history.size():
+			_prompt_history_idx = -1
+			_apply_recalled_prompt(_prompt_draft)
+			return
+		else:
+			_prompt_history_idx = next_idx
+	_apply_recalled_prompt(_prompt_history[_prompt_history_idx])
+
+
+func _apply_recalled_prompt(new_text: String) -> void:
+	_is_navigating_history = true
+	prompt_input.text = new_text
+	_set_caret_offset(new_text.length())
+	_update_prompt_height()
+	_hide_autocomplete()
+	_is_navigating_history = false
 
 
 func _setup_usage_stats_ui() -> void:
