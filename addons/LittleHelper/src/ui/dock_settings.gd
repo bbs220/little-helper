@@ -97,6 +97,14 @@ func _setup_thinking_and_instructions_ui() -> void:
 	_dock.custom_instructions_edit.placeholder_text = "e.g. 2D platformer, use static typing (-> void), prefer composition, Godot 4 conventions..."
 	_dock.custom_instructions_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_dock.direct_ai_section.add_child(_dock.custom_instructions_edit)
+	
+	_dock.show_tooltips_check = CheckBox.new()
+	_dock.show_tooltips_check.name = "ShowTooltipsCheck"
+	_dock.show_tooltips_check.text = "Show prompt keyboard shortcut tooltips"
+	_dock.show_tooltips_check.tooltip_text = "Show hover shortcut hints on the prompt box and input buttons"
+	_dock.show_tooltips_check.button_pressed = true
+	_dock.show_tooltips_check.toggled.connect(func(pressed: bool): _dock.set_input_tooltips_enabled(pressed))
+	_dock.direct_ai_section.add_child(_dock.show_tooltips_check)
 
 
 func on_provider_selected(index: int, update_defaults: bool = true) -> void:
@@ -131,6 +139,10 @@ func load_settings() -> void:
 			_dock.thinking_level_option.selected = clampi(int(config.get_value("llm", "thinking_level", 0)), 0, _dock.thinking_level_option.item_count - 1)
 		if is_instance_valid(_dock.custom_instructions_edit):
 			_dock.custom_instructions_edit.text = str(config.get_value("llm", "custom_instructions", ""))
+		var show_tips := bool(config.get_value("general", "show_input_tooltips", true))
+		if is_instance_valid(_dock.show_tooltips_check):
+			_dock.show_tooltips_check.button_pressed = show_tips
+		_dock.set_input_tooltips_enabled(show_tips)
 		
 		_dock.mcp_port_input.text = str(int(config.get_value("bridge", "port", 9099)))
 		update_mcp_snippet()
@@ -141,6 +153,9 @@ func load_settings() -> void:
 		on_provider_selected(0, true)
 		if is_instance_valid(_dock.thinking_level_option):
 			_dock.thinking_level_option.selected = 0
+		if is_instance_valid(_dock.show_tooltips_check):
+			_dock.show_tooltips_check.button_pressed = true
+		_dock.set_input_tooltips_enabled(true)
 		_dock.mcp_port_input.text = "9099"
 		update_mcp_snippet()
 
@@ -201,6 +216,9 @@ func save_settings() -> void:
 		config.set_value("llm", "thinking_level", _dock.thinking_level_option.selected)
 	if is_instance_valid(_dock.custom_instructions_edit):
 		config.set_value("llm", "custom_instructions", _dock.custom_instructions_edit.text.strip_edges())
+	if is_instance_valid(_dock.show_tooltips_check):
+		config.set_value("general", "show_input_tooltips", _dock.show_tooltips_check.button_pressed)
+		_dock.set_input_tooltips_enabled(_dock.show_tooltips_check.button_pressed)
 	
 	config.set_value("bridge", "enabled", _dock.mode_option.selected == 1)
 	config.set_value("bridge", "port", int(_dock.mcp_port_input.text.strip_edges()))

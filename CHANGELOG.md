@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Multi-Line Prompt Box & Request Cancel**: Upgraded the dock prompt input to an auto-expanding multi-line `TextEdit` (`Enter` to send, `Shift+Enter` for newline) and turned `Send` into a `Stop` button while requests are active.
 - **Prompt History Recall**: Cycle through previously sent prompts using `Up`/`Down` on an empty prompt (or `Alt+Up`/`Alt+Down` anytime) while preserving your active draft.
 - **Per-Message Actions (`Retry`, `Copy`, `Edit`)**: Added clickable message actions underneath chat turns, including a `Retry` action (with `circle_arrow.svg`) on replies, errors, and cancelled requests that regenerates without duplicating chat history, plus `Copy` and user-turn `Edit`.
+- **Prompt Tooltip Toggle**: Added a `Show prompt keyboard shortcut tooltips` checkbox under In-Engine Settings so users can hide hover tooltips on the prompt box and input controls while typing.
 
 ### 🔧 Changed
 - **`[Apply to Script]` Diff Guard & Revert**: Clicking `[Apply to Script]` now opens a confirmation diff preview (`+added` / `-removed` lines, partial-snippet warning) before modifying the open script, syncs the Script Editor buffer, and includes a 1-click `[Revert]` link in chat.

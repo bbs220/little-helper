@@ -74,6 +74,10 @@ var _is_navigating_history: bool = false
 
 var thinking_level_option: OptionButton = null
 var custom_instructions_edit: TextEdit = null
+var show_tooltips_check: CheckBox = null
+var _show_input_tooltips: bool = true
+var _default_prompt_tooltip: String = ""
+var _default_attach_tooltip: String = ""
 var _usage_stats_button: Button = null
 var _usage_popup: PopupMenu = null
 
@@ -101,6 +105,10 @@ func _ready() -> void:
 	_updater.setup_ui(form_layout, _icons)
 	_setup_usage_stats_ui()
 	_setup_attach_popup()
+	if is_instance_valid(prompt_input):
+		_default_prompt_tooltip = prompt_input.tooltip_text
+	if is_instance_valid(attach_button):
+		_default_attach_tooltip = attach_button.tooltip_text
 	_settings.load_settings()
 	
 	_update_button_icons()
@@ -236,19 +244,28 @@ func _assign_button_icon(btn: Button, svg_path: String, fallback_theme: String, 
 		btn.icon = get_theme_icon(fallback_theme, "EditorIcons")
 
 
+func set_input_tooltips_enabled(enabled: bool) -> void:
+	_show_input_tooltips = enabled
+	if is_instance_valid(prompt_input):
+		prompt_input.tooltip_text = _default_prompt_tooltip if enabled else ""
+	if is_instance_valid(attach_button):
+		attach_button.tooltip_text = _default_attach_tooltip if enabled else ""
+	_update_send_button_state()
+
+
 func _update_send_button_state() -> void:
 	if not is_instance_valid(send_button):
 		return
 	if _is_busy:
 		send_button.text = "Stop"
-		send_button.tooltip_text = "Cancel active request"
+		send_button.tooltip_text = "Cancel active request" if _show_input_tooltips else ""
 		if Engine.is_editor_hint() and has_theme_icon("Stop", "EditorIcons"):
 			send_button.icon = get_theme_icon("Stop", "EditorIcons")
 		else:
 			send_button.icon = _get_svg_icon(IconLoader.CROSS_SVG, 16)
 	else:
 		send_button.text = "Send"
-		send_button.tooltip_text = "Send message (Enter)"
+		send_button.tooltip_text = "Send message (Enter)" if _show_input_tooltips else ""
 		_assign_button_icon(send_button, IconLoader.SEND_SVG, "ArrowUp", 16)
 
 
