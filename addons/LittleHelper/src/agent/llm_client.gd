@@ -64,6 +64,20 @@ func clear_history() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(HISTORY_FILE_PATH))
 
 
+func get_history_count() -> int:
+	return _history.size()
+
+
+func truncate_history(new_size: int) -> void:
+	var target_size := clampi(new_size, 0, _history.size())
+	if target_size == 0:
+		clear_history()
+		return
+	if target_size < _history.size():
+		_history = _history.slice(0, target_size)
+		save_history()
+
+
 func send_chat(user_prompt: String) -> void:
 	if not _http_request:
 		_http_request = HTTPRequest.new()

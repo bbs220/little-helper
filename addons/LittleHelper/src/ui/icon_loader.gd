@@ -20,6 +20,7 @@ const TERMINAL_SVG := ICONS_DIR + "terminal.svg"
 const FOLDER_SVG := ICONS_DIR + "folder.svg"
 const BOLT_SVG := ICONS_DIR + "bolt.svg"
 const COPY_SVG := ICONS_DIR + "copy.svg"
+const EDIT_SVG := ICONS_DIR + "edit.svg"
 const CHART_SVG := ICONS_DIR + "chart.svg"
 
 const _MENTION_ICON_MAP := {

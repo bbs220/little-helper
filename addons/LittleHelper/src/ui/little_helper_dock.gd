@@ -60,6 +60,9 @@ var _spin_tween: Tween = null
 var _attach_popup: PopupMenu = null
 var _file_dialog: FileDialog = null
 var _code_blocks: Array[String] = []
+var _chat_turns: Array[Dictionary] = []
+var _active_prompt_text: String = ""
+var _active_prompt_hist_idx: int = -1
 var _prompt_history: Array[String] = []
 var _prompt_history_idx: int = -1
 var _prompt_draft: String = ""
@@ -467,15 +470,21 @@ func _hide_autocomplete() -> void:
 
 
 func _show_greeting() -> void:
-	_append_message("LittleHelper", INITIAL_GREETING)
+	_append_message("LittleHelper", INITIAL_GREETING, false)
 
 
 func _on_send_pressed() -> void:
 	if _is_busy:
+		var cancelled_prompt := _active_prompt_text
+		var cancelled_idx := _active_prompt_hist_idx
+		_active_prompt_text = ""
+		_active_prompt_hist_idx = -1
 		if _llm_client and _llm_client.has_method("cancel_request"):
 			_llm_client.cancel_request()
 		else:
 			set_idle()
+		if not cancelled_prompt.is_empty():
+			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.")
 		return
 	_on_prompt_submitted(prompt_input.text)
 
@@ -499,10 +508,16 @@ func _on_prompt_submitted(text: String) -> void:
 	_prompt_draft = ""
 	prompt_input.clear()
 	_update_prompt_height()
-	_append_message("You", clean_text)
 	
 	var mode_status := _build_mode_status_text()
 	var cmd_res: Dictionary = SlashCommands.try_execute(clean_text, mode_status)
+	var is_mcp_mode := is_instance_valid(mode_option) and mode_option.selected == 1
+	var hist_idx_before := -1
+	if not cmd_res.get("handled", false) and not is_mcp_mode and _llm_client and _llm_client.has_method("get_history_count"):
+		hist_idx_before = mini(_llm_client.get_history_count(), 9)
+	
+	_append_message("You", clean_text, true, "", hist_idx_before, clean_text)
+	
 	if cmd_res.get("handled", false):
 		match cmd_res.get("action", ""):
 			"clear":
@@ -514,17 +529,25 @@ func _on_prompt_submitted(text: String) -> void:
 						set_idle()
 				)
 			"reply":
-				_append_message("LittleHelper", str(cmd_res.get("text", "")))
+				_append_message("LittleHelper", str(cmd_res.get("text", "")), true)
 		return
 	
-	if is_instance_valid(mode_option) and mode_option.selected == 1:
-		_append_message("LittleHelper", "LittleHelper is set to [b]External Agent (MCP Bridge)[/b] mode.\n\n• Talk to your agent in your IDE (Antigravity, Cursor, Claude Desktop) to inspect & modify Godot live.\n• To chat directly in this dock using an API key or local Ollama, open Settings (gear icon) and select [b]In-Engine Chat[/b].")
+	if is_mcp_mode:
+		_append_message("LittleHelper", "LittleHelper is set to [b]External Agent (MCP Bridge)[/b] mode.\n\n• Talk to your agent in your IDE (Antigravity, Cursor, Claude Desktop) to inspect & modify Godot live.\n• To chat directly in this dock using an API key or local Ollama, open Settings (gear icon) and select [b]In-Engine Chat[/b].", false)
 		return
 	
+	_dispatch_prompt_to_llm(clean_text, hist_idx_before)
+
+
+func _dispatch_prompt_to_llm(prompt_text: String, hist_idx_before: int) -> void:
+	_active_prompt_text = prompt_text
+	_active_prompt_hist_idx = hist_idx_before
 	if _llm_client:
-		_llm_client.send_chat(clean_text + SlashCommands.gather_prompt_context(clean_text))
+		_llm_client.send_chat(prompt_text + SlashCommands.gather_prompt_context(prompt_text))
 	else:
-		_append_message("LittleHelper", "[color=#ff6666]Error: LLM client is not initialized.[/color]")
+		_active_prompt_text = ""
+		_active_prompt_hist_idx = -1
+		_append_message("LittleHelper", "[color=#ff6666]Error: LLM client is not initialized.[/color]", false)
 
 
 func _build_mode_status_text() -> String:
@@ -538,12 +561,20 @@ func _build_mode_status_text() -> String:
 
 func _on_llm_response(text: String) -> void:
 	set_idle()
-	_append_message("LittleHelper", text)
+	var prompt_used := _active_prompt_text
+	var hist_idx := _active_prompt_hist_idx
+	_active_prompt_text = ""
+	_active_prompt_hist_idx = -1
+	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text)
 
 
 func _on_llm_error(error_msg: String) -> void:
 	set_error("Request error")
-	_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg)
+	var prompt_used := _active_prompt_text
+	var hist_idx := _active_prompt_hist_idx
+	_active_prompt_text = ""
+	_active_prompt_hist_idx = -1
+	_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg)
 	get_tree().create_timer(4.0).timeout.connect(func():
 		if is_instance_valid(self):
 			set_idle()
@@ -560,6 +591,9 @@ func _on_llm_status_changed(busy: bool, msg: String) -> void:
 func _on_clear_pressed() -> void:
 	chat_history.clear()
 	_code_blocks.clear()
+	_chat_turns.clear()
+	_active_prompt_text = ""
+	_active_prompt_hist_idx = -1
 	set_idle()
 	if _llm_client:
 		_llm_client.clear_history()
@@ -567,7 +601,31 @@ func _on_clear_pressed() -> void:
 	_refresh_usage_display()
 
 
-func _append_message(sender: String, message: String) -> void:
+func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "") -> void:
+	var copy_text := raw_copy if not raw_copy.is_empty() else message
+	var turn := {
+		"sender": sender,
+		"message": message,
+		"raw_copy": copy_text,
+		"show_actions": show_actions,
+		"retry_prompt": retry_prompt,
+		"llm_history_index": llm_hist_idx,
+	}
+	var turn_idx := _chat_turns.size()
+	_chat_turns.append(turn)
+	_render_turn(turn_idx, turn)
+
+
+func _rebuild_chat_history() -> void:
+	chat_history.clear()
+	_code_blocks.clear()
+	for i in range(_chat_turns.size()):
+		_render_turn(i, _chat_turns[i])
+
+
+func _render_turn(turn_idx: int, turn: Dictionary) -> void:
+	var sender: String = str(turn.get("sender", "LittleHelper"))
+	var message: String = str(turn.get("message", ""))
 	var color := "#66ccff" if sender == "LittleHelper" else "#aaddaa"
 	var avatar := ""
 	if sender == "LittleHelper" and ResourceLoader.exists("res://addons/LittleHelper/icon.svg"):
@@ -581,7 +639,46 @@ func _append_message(sender: String, message: String) -> void:
 	elif sender == "LittleHelper" and (message.contains("```gdscript") or message.contains("```")):
 		formatted = _inject_code_actions(message)
 	
-	chat_history.append_text("%s[b][color=%s]%s:[/color][/b] %s\n\n" % [avatar, color, sender, formatted])
+	chat_history.append_text("%s[b][color=%s]%s:[/color][/b] %s" % [avatar, color, sender, formatted])
+	if turn.get("show_actions", false):
+		_append_message_actions(turn_idx, turn)
+	chat_history.append_text("\n\n")
+
+
+func _append_message_actions(turn_idx: int, turn: Dictionary) -> void:
+	var sender: String = str(turn.get("sender", "LittleHelper"))
+	chat_history.append_text("\n")
+	if sender == "You":
+		var user_tint := Color(0.60, 0.68, 0.78)
+		_append_action_link("edit_msg:%d" % turn_idx, "[Edit]", IconLoader.EDIT_SVG, user_tint)
+		_append_action_separator()
+		_append_action_link("copy_msg:%d" % turn_idx, "[Copy]", IconLoader.COPY_SVG, user_tint)
+		return
+	
+	var bot_tint := Color(0.53, 0.75, 1.0)
+	var has_retry := not str(turn.get("retry_prompt", "")).is_empty()
+	if has_retry:
+		_append_action_link("retry:%d" % turn_idx, "[Retry]", IconLoader.CIRCLE_ARROW_SVG, bot_tint)
+		_append_action_separator()
+	_append_action_link("copy_msg:%d" % turn_idx, "[Copy]", IconLoader.COPY_SVG, bot_tint)
+
+
+func _append_action_separator() -> void:
+	chat_history.push_color(Color(0.50, 0.54, 0.62))
+	chat_history.add_text("  |  ")
+	chat_history.pop()
+
+
+func _append_action_link(meta_id: String, label: String, svg_path: String, tint: Color) -> void:
+	var tex := _get_svg_icon(svg_path, 12)
+	chat_history.push_meta(meta_id)
+	if tex:
+		chat_history.add_image(tex, 12, 12, tint)
+		chat_history.add_text(" ")
+	chat_history.push_color(tint)
+	chat_history.add_text(label)
+	chat_history.pop()
+	chat_history.pop()
 
 
 func _inject_code_actions(msg: String) -> String:
@@ -608,7 +705,16 @@ func _on_chat_meta_clicked(meta) -> void:
 		var idx := int(meta_str.substr(5))
 		if idx >= 0 and idx < _code_blocks.size():
 			DisplayServer.clipboard_set(_code_blocks[idx])
-			_append_message("LittleHelper", "[color=#66ff99]Code snippet copied to clipboard.[/color]")
+			_append_message("LittleHelper", "[color=#66ff99]Code snippet copied to clipboard.[/color]", false)
+	elif meta_str.begins_with("copy_msg:"):
+		var turn_idx := int(meta_str.substr(9))
+		_copy_message_turn(turn_idx)
+	elif meta_str.begins_with("retry:"):
+		var turn_idx := int(meta_str.substr(6))
+		_retry_message_turn(turn_idx)
+	elif meta_str.begins_with("edit_msg:"):
+		var turn_idx := int(meta_str.substr(9))
+		_edit_message_turn(turn_idx)
 	elif meta_str.begins_with("apply:"):
 		var idx := int(meta_str.substr(6))
 		if idx >= 0 and idx < _code_blocks.size():
@@ -619,14 +725,63 @@ func _on_chat_meta_clicked(meta) -> void:
 			_save_code_as_new_script(_code_blocks[idx])
 
 
+func _copy_message_turn(turn_idx: int) -> void:
+	if turn_idx < 0 or turn_idx >= _chat_turns.size():
+		return
+	var raw_text: String = str(_chat_turns[turn_idx].get("raw_copy", _chat_turns[turn_idx].get("message", "")))
+	DisplayServer.clipboard_set(raw_text)
+	_append_message("LittleHelper", "[color=#66ff99]Message copied to clipboard.[/color]", false)
+
+
+func _retry_message_turn(turn_idx: int) -> void:
+	if _is_busy or turn_idx < 0 or turn_idx >= _chat_turns.size():
+		return
+	var turn := _chat_turns[turn_idx]
+	var prompt_to_retry := str(turn.get("retry_prompt", "")).strip_edges()
+	if prompt_to_retry.is_empty():
+		return
+	var hist_idx := int(turn.get("llm_history_index", -1))
+	if hist_idx >= 0 and _llm_client and _llm_client.has_method("truncate_history"):
+		_llm_client.truncate_history(hist_idx)
+	_chat_turns = _chat_turns.slice(0, turn_idx)
+	_rebuild_chat_history()
+	var next_hist_idx: int = int(_llm_client.get_history_count()) if _llm_client and _llm_client.has_method("get_history_count") else -1
+	_dispatch_prompt_to_llm(prompt_to_retry, mini(next_hist_idx, 9) if next_hist_idx >= 0 else -1)
+
+
+func _edit_message_turn(turn_idx: int) -> void:
+	if _is_busy or turn_idx < 0 or turn_idx >= _chat_turns.size():
+		return
+	var turn := _chat_turns[turn_idx]
+	if str(turn.get("sender", "")) != "You":
+		return
+	var prompt_to_edit := str(turn.get("message", ""))
+	var hist_idx := int(turn.get("llm_history_index", -1))
+	if hist_idx >= 0 and _llm_client and _llm_client.has_method("truncate_history"):
+		_llm_client.truncate_history(hist_idx)
+	_chat_turns = _chat_turns.slice(0, turn_idx)
+	_rebuild_chat_history()
+	if _chat_turns.is_empty():
+		_show_greeting()
+	_prompt_history_idx = -1
+	_prompt_draft = ""
+	_is_navigating_history = true
+	prompt_input.text = prompt_to_edit
+	_set_caret_offset(prompt_to_edit.length())
+	_update_prompt_height()
+	_hide_autocomplete()
+	_is_navigating_history = false
+	prompt_input.grab_focus()
+
+
 func _apply_code_to_active_script(code: String) -> void:
 	var script: Script = Utils.get_active_script()
 	if not is_instance_valid(script):
-		_append_message("LittleHelper", "[color=#ffcc66]Please open a script in Godot's Script Editor first to apply this code.[/color]")
+		_append_message("LittleHelper", "[color=#ffcc66]Please open a script in Godot's Script Editor first to apply this code.[/color]", false)
 		return
 	var path: String = script.resource_path
 	if path.is_empty():
-		_append_message("LittleHelper", "[color=#ff7777]Active script is unsaved. Please save it first.[/color]")
+		_append_message("LittleHelper", "[color=#ff7777]Active script is unsaved. Please save it first.[/color]", false)
 		return
 	var fa := FileAccess.open(path, FileAccess.WRITE)
 	if fa:
@@ -637,9 +792,9 @@ func _apply_code_to_active_script(code: String) -> void:
 			script.source_code = code
 			script.reload()
 			EditorInterface.edit_script(script)
-		_append_message("LittleHelper", "[color=#66ff99]Successfully applied code to [b]%s[/b].[/color]" % path.get_file())
+		_append_message("LittleHelper", "[color=#66ff99]Successfully applied code to [b]%s[/b].[/color]" % path.get_file(), false)
 	else:
-		_append_message("LittleHelper", "[color=#ff7777]Failed to write to %s.[/color]" % path)
+		_append_message("LittleHelper", "[color=#ff7777]Failed to write to %s.[/color]" % path, false)
 
 
 func _save_code_as_new_script(code: String) -> void:
@@ -656,9 +811,9 @@ func _save_code_as_new_script(code: String) -> void:
 		"open_in_editor": true
 	})
 	if res.has("success"):
-		_append_message("LittleHelper", "[color=#66ff99]Saved and opened new script at [b]%s[/b].[/color]" % save_path)
+		_append_message("LittleHelper", "[color=#66ff99]Saved and opened new script at [b]%s[/b].[/color]" % save_path, false)
 	else:
-		_append_message("LittleHelper", "[color=#ff7777]Error: %s[/color]" % str(res.get("error", "Failed to create script.")))
+		_append_message("LittleHelper", "[color=#ff7777]Error: %s[/color]" % str(res.get("error", "Failed to create script.")), false)
 
 
 func _setup_attach_popup() -> void:
@@ -749,7 +904,12 @@ func _restore_chat_history() -> void:
 		_show_greeting()
 		return
 	chat_history.clear()
-	for m in hist:
+	_code_blocks.clear()
+	_chat_turns.clear()
+	var last_user_prompt := ""
+	var last_user_hist_idx := -1
+	for i in range(hist.size()):
+		var m := hist[i]
 		var sender := "You" if m.get("role") == "user" else "LittleHelper"
 		var content: String = str(m.get("content", ""))
 		if sender == "You":
@@ -757,7 +917,11 @@ func _restore_chat_history() -> void:
 			if ctx_pos != -1:
 				content = content.substr(0, ctx_pos)
 			_record_prompt_history(content)
-		_append_message(sender, content)
+			last_user_prompt = content
+			last_user_hist_idx = i
+			_append_message(sender, content, true, "", i, content)
+		else:
+			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content)
 
 
 func _record_prompt_history(prompt_text: String) -> void:
