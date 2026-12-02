@@ -119,14 +119,21 @@ static func _create_ai_row(
 	
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 4)
+	col.size_flags_stretch_ratio = 0.94
+	col.add_theme_constant_override("separation", 3)
 	row.add_child(col)
 	
 	var bubble := PanelContainer.new()
 	bubble.name = "AiBubble"
 	bubble.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bubble.add_theme_stylebox_override("panel", _make_ai_canvas_style())
+	bubble.add_theme_stylebox_override("panel", _make_ai_bubble_style(theme_colors))
 	col.add_child(bubble)
+	
+	var right_spacer := Control.new()
+	right_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_spacer.size_flags_stretch_ratio = 0.06
+	right_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(right_spacer)
 	
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 6)
@@ -456,12 +463,12 @@ static func _make_user_bubble_style(theme_colors: Dictionary) -> StyleBoxFlat:
 	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
 	var accent: Color = theme_colors.get("accent", Color(0.35, 0.62, 0.95, 1.0))
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg.lerp(accent, 0.24)
-	sb.border_color = Color(accent.r, accent.g, accent.b, 0.35)
+	sb.bg_color = bg.lerp(accent, 0.18)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.25)
 	sb.set_border_width_all(1)
-	sb.corner_radius_top_left = 10
-	sb.corner_radius_top_right = 10
-	sb.corner_radius_bottom_left = 10
+	sb.corner_radius_top_left = 9
+	sb.corner_radius_top_right = 9
+	sb.corner_radius_bottom_left = 9
 	sb.corner_radius_bottom_right = 3
 	sb.content_margin_left = 11
 	sb.content_margin_right = 11
@@ -470,12 +477,22 @@ static func _make_user_bubble_style(theme_colors: Dictionary) -> StyleBoxFlat:
 	return sb
 
 
-static func _make_ai_canvas_style() -> StyleBoxEmpty:
-	var sb := StyleBoxEmpty.new()
-	sb.content_margin_left = 2
-	sb.content_margin_right = 4
-	sb.content_margin_top = 2
-	sb.content_margin_bottom = 2
+static func _make_ai_bubble_style(theme_colors: Dictionary) -> StyleBoxFlat:
+	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
+	var dark_1: Color = theme_colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
+	var border: Color = theme_colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg.lerp(dark_1, 0.48)
+	sb.border_color = Color(border.r, border.g, border.b, 0.30)
+	sb.set_border_width_all(1)
+	sb.corner_radius_top_left = 9
+	sb.corner_radius_top_right = 9
+	sb.corner_radius_bottom_right = 9
+	sb.corner_radius_bottom_left = 3
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 7
+	sb.content_margin_bottom = 7
 	return sb
 
 
