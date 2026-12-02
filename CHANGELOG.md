@@ -14,8 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Prompt History Recall**: Cycle through previously sent prompts using `Up`/`Down` on an empty prompt (or `Alt+Up`/`Alt+Down` anytime) while preserving your active draft.
 - **Per-Message Actions (`Retry`, `Copy`, `Edit`)**: Added clickable message actions underneath chat turns, including a `Retry` action (with `circle_arrow.svg`) on replies, errors, and cancelled requests that regenerates without duplicating chat history, plus `Copy` and user-turn `Edit`.
 - **Prompt Tooltip Toggle**: Added a `Show prompt keyboard shortcut tooltips` checkbox under In-Engine Settings so users can hide hover tooltips on the prompt box and input controls while typing.
+- **Markdown-to-BBCode Renderer & Native Code Cards**: Added `markdown_renderer.gd` and native Godot Editor `CodeEdit` cards (`CodeHighlighter` + editor theme colors + header `Copy` / `Apply` / `Save` toolbar) so AI responses render clean headings, lists, inline code, links, and syntax-highlighted code blocks instead of raw Markdown or ragged `[bgcolor]` boxes.
 
 ### 🔧 Changed
+- **Chat Layout (Right User Bubble / Open Left AI)**: Replaced the flat single-stream `ChatHistory` label with a `ScrollContainer` (`ChatScroll`) and `MessageList` using right-aligned soft User bubbles, full-width borderless LittleHelper replies, compact centered notices, and subtle icon-only message actions (`Edit`, `Retry`, `Copy`).
 - **`[Apply to Script]` Diff Guard & Revert**: Clicking `[Apply to Script]` now opens a confirmation diff preview (`+added` / `-removed` lines, partial-snippet warning) before modifying the open script, syncs the Script Editor buffer, and includes a 1-click `[Revert]` link in chat.
 - **Clean-Replace Auto-Updater**: `plugin_updater.gd` now validates ZIP contents before extraction and prunes obsolete/deleted files and empty directories inside `addons/LittleHelper/` (preserving active `.uid`/`.import` sidecars).
 - **Version & Metadata Sync**: Bumped version to `1.3.0` and made `demo.gd` and `mcp_bridge.js` read the version dynamically from `plugin.cfg` so release metadata stays in sync automatically.

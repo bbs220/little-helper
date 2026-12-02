@@ -9,7 +9,8 @@ extends MarginContainer
 @onready var status_label: Label = $VBoxContainer/HeaderBox/StatusBox/StatusLabel
 @onready var settings_button: Button = $VBoxContainer/HeaderBox/SettingsButton
 @onready var clear_button: Button = $VBoxContainer/HeaderBox/ClearButton
-@onready var chat_history: RichTextLabel = $VBoxContainer/ChatHistory
+@onready var chat_scroll: ScrollContainer = $VBoxContainer/ChatScroll
+@onready var message_list: VBoxContainer = $VBoxContainer/ChatScroll/MessageList
 @onready var autocomplete_box: PanelContainer = $VBoxContainer/AutocompleteBox
 @onready var autocomplete_list: ItemList = $VBoxContainer/AutocompleteBox/AutocompleteList
 @onready var input_box: HBoxContainer = $VBoxContainer/InputBox
@@ -49,6 +50,8 @@ const IconLoader = preload("res://addons/LittleHelper/src/ui/icon_loader.gd")
 const SlashCommands = preload("res://addons/LittleHelper/src/ui/slash_commands.gd")
 const DockSettings = preload("res://addons/LittleHelper/src/ui/dock_settings.gd")
 const PluginUpdater = preload("res://addons/LittleHelper/src/core/plugin_updater.gd")
+const ChatBubbles = preload("res://addons/LittleHelper/src/ui/chat_bubbles.gd")
+const MarkdownRenderer = preload("res://addons/LittleHelper/src/ui/markdown_renderer.gd")
 
 var _icons = null
 var _settings = null
@@ -95,7 +98,6 @@ func _ready() -> void:
 	status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	set_idle()
 	
-	chat_history.bbcode_enabled = true
 	_connect_signals()
 	
 	settings_overlay.visible = false
@@ -127,7 +129,7 @@ func _ready() -> void:
 
 
 func _connect_signals() -> void:
-	chat_history.meta_clicked.connect(_on_chat_meta_clicked)
+	chat_scroll.resized.connect(_on_chat_scroll_resized)
 	attach_button.pressed.connect(_on_attach_button_pressed)
 	send_button.pressed.connect(_on_send_pressed)
 	prompt_input.text_changed.connect(_on_prompt_text_changed)
@@ -491,7 +493,7 @@ func _hide_autocomplete() -> void:
 
 
 func _show_greeting() -> void:
-	_append_message("LittleHelper", INITIAL_GREETING, false)
+	_append_message("LittleHelper", INITIAL_GREETING, false, "", -1, "", true)
 
 
 func _on_send_pressed() -> void:
@@ -586,7 +588,7 @@ func _on_llm_response(text: String) -> void:
 	var hist_idx := _active_prompt_hist_idx
 	_active_prompt_text = ""
 	_active_prompt_hist_idx = -1
-	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text)
+	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true)
 
 
 func _on_llm_error(error_msg: String) -> void:
@@ -610,7 +612,7 @@ func _on_llm_status_changed(busy: bool, msg: String) -> void:
 
 
 func _on_clear_pressed() -> void:
-	chat_history.clear()
+	_clear_message_list()
 	_code_blocks.clear()
 	_chat_turns.clear()
 	_active_prompt_text = ""
@@ -622,7 +624,78 @@ func _on_clear_pressed() -> void:
 	_refresh_usage_display()
 
 
-func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "") -> void:
+func _clear_message_list() -> void:
+	if not is_instance_valid(message_list):
+		return
+	for child in message_list.get_children():
+		message_list.remove_child(child)
+		child.queue_free()
+
+
+func _get_chat_avail_width() -> float:
+	var w := chat_scroll.size.x if is_instance_valid(chat_scroll) else 0.0
+	if w <= 0.0:
+		w = size.x
+	if w <= 0.0:
+		w = 340.0
+	return maxf(w - 14.0, 180.0)
+
+
+func _get_bubble_theme_colors() -> Dictionary:
+	var bg := Color(0.18, 0.21, 0.25, 1.0)
+	var dark_1 := Color(0.14, 0.16, 0.20, 1.0)
+	var dark_2 := Color(0.11, 0.13, 0.16, 1.0)
+	var border := Color(0.28, 0.32, 0.39, 1.0)
+	var accent := Color(0.35, 0.62, 0.95, 1.0)
+	var code_font: Font = null
+	if Engine.is_editor_hint():
+		if has_theme_color("base_color", "Editor"):
+			bg = get_theme_color("base_color", "Editor")
+		if has_theme_color("dark_color_1", "Editor"):
+			dark_1 = get_theme_color("dark_color_1", "Editor")
+		if has_theme_color("dark_color_2", "Editor"):
+			dark_2 = get_theme_color("dark_color_2", "Editor")
+		if has_theme_color("separator_color", "Editor"):
+			border = get_theme_color("separator_color", "Editor")
+		if has_theme_color("accent_color", "Editor"):
+			accent = get_theme_color("accent_color", "Editor")
+		if has_theme_font("source", "EditorFonts"):
+			code_font = get_theme_font("source", "EditorFonts")
+	return {
+		"bg": bg,
+		"dark_1": dark_1,
+		"dark_2": dark_2,
+		"border": border,
+		"accent": accent,
+		"code_font": code_font,
+	}
+
+
+func _on_chat_scroll_resized() -> void:
+	if not is_instance_valid(message_list):
+		return
+	var avail_w := _get_chat_avail_width()
+	for child in message_list.get_children():
+		ChatBubbles.update_row_width(child, avail_w)
+
+
+func _scroll_to_bottom() -> void:
+	if not is_instance_valid(chat_scroll) or not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree and not tree.process_frame.is_connected(_apply_scroll_to_bottom):
+		tree.process_frame.connect(_apply_scroll_to_bottom, CONNECT_ONE_SHOT)
+
+
+func _apply_scroll_to_bottom() -> void:
+	if not is_instance_valid(chat_scroll):
+		return
+	var vbar := chat_scroll.get_v_scroll_bar()
+	if vbar:
+		chat_scroll.scroll_vertical = int(ceilf(vbar.max_value))
+
+
+func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false) -> void:
 	var copy_text := raw_copy if not raw_copy.is_empty() else message
 	var turn := {
 		"sender": sender,
@@ -631,6 +704,8 @@ func _append_message(sender: String, message: String, show_actions: bool = true,
 		"show_actions": show_actions,
 		"retry_prompt": retry_prompt,
 		"llm_history_index": llm_hist_idx,
+		"is_greeting": is_greeting,
+		"is_markdown": is_markdown,
 	}
 	var turn_idx := _chat_turns.size()
 	_chat_turns.append(turn)
@@ -638,68 +713,48 @@ func _append_message(sender: String, message: String, show_actions: bool = true,
 
 
 func _rebuild_chat_history() -> void:
-	chat_history.clear()
+	_clear_message_list()
 	_code_blocks.clear()
 	for i in range(_chat_turns.size()):
 		_render_turn(i, _chat_turns[i])
 
 
 func _render_turn(turn_idx: int, turn: Dictionary) -> void:
+	if not is_instance_valid(message_list):
+		return
 	var sender: String = str(turn.get("sender", "LittleHelper"))
 	var message: String = str(turn.get("message", ""))
-	var color := "#66ccff" if sender == "LittleHelper" else "#aaddaa"
-	var avatar := ""
-	if sender == "LittleHelper" and ResourceLoader.exists("res://addons/LittleHelper/icon.svg"):
-		avatar = "[img=18x18]res://addons/LittleHelper/icon.svg[/img] "
-	
 	var formatted := message
+	var segments: Array = []
 	if sender == "You":
+		formatted = message.replace("[", "[lb]")
 		var mention_regex := RegEx.new()
 		if mention_regex.compile("(@[A-Za-z0-9_]+)") == OK:
 			formatted = mention_regex.sub(formatted, "[color=#66ccff][b]$1[/b][/color]", true)
+	elif sender == "LittleHelper" and bool(turn.get("is_markdown", false)):
+		var md_res := MarkdownRenderer.render_segments(message, _code_blocks.size())
+		for blk in md_res.get("code_blocks", []):
+			_code_blocks.append(str(blk))
+		segments = md_res.get("segments", [])
 	elif sender == "LittleHelper" and (message.contains("```gdscript") or message.contains("```")):
 		formatted = _inject_code_actions(message)
 	
-	chat_history.append_text("%s[b][color=%s]%s:[/color][/b] %s" % [avatar, color, sender, formatted])
-	if turn.get("show_actions", false):
-		_append_message_actions(turn_idx, turn)
-	chat_history.append_text("\n\n")
-
-
-func _append_message_actions(turn_idx: int, turn: Dictionary) -> void:
-	var sender: String = str(turn.get("sender", "LittleHelper"))
-	chat_history.append_text("\n")
-	if sender == "You":
-		var user_tint := Color(0.60, 0.68, 0.78)
-		_append_action_link("edit_msg:%d" % turn_idx, "[Edit]", IconLoader.EDIT_SVG, user_tint)
-		_append_action_separator()
-		_append_action_link("copy_msg:%d" % turn_idx, "[Copy]", IconLoader.COPY_SVG, user_tint)
-		return
-	
-	var bot_tint := Color(0.53, 0.75, 1.0)
-	var has_retry := not str(turn.get("retry_prompt", "")).is_empty()
-	if has_retry:
-		_append_action_link("retry:%d" % turn_idx, "[Retry]", IconLoader.CIRCLE_ARROW_SVG, bot_tint)
-		_append_action_separator()
-	_append_action_link("copy_msg:%d" % turn_idx, "[Copy]", IconLoader.COPY_SVG, bot_tint)
-
-
-func _append_action_separator() -> void:
-	chat_history.push_color(Color(0.50, 0.54, 0.62))
-	chat_history.add_text("  |  ")
-	chat_history.pop()
-
-
-func _append_action_link(meta_id: String, label: String, svg_path: String, tint: Color) -> void:
-	var tex := _get_svg_icon(svg_path, 12)
-	chat_history.push_meta(meta_id)
-	if tex:
-		chat_history.add_image(tex, 12, 12, tint)
-		chat_history.add_text(" ")
-	chat_history.push_color(tint)
-	chat_history.add_text(label)
-	chat_history.pop()
-	chat_history.pop()
+	var row := ChatBubbles.create_turn_row(
+		turn_idx,
+		turn,
+		formatted,
+		_get_chat_avail_width(),
+		_get_bubble_theme_colors(),
+		_icons,
+		self,
+		_on_chat_meta_clicked,
+		_edit_message_turn,
+		_retry_message_turn,
+		_copy_message_turn,
+		segments
+	)
+	message_list.add_child(row)
+	_scroll_to_bottom()
 
 
 func _inject_code_actions(msg: String) -> String:
@@ -747,6 +802,8 @@ func _on_chat_meta_clicked(meta) -> void:
 		var idx := int(meta_str.substr(11))
 		if idx >= 0 and idx < _code_blocks.size():
 			_save_code_as_new_script(_code_blocks[idx])
+	elif meta_str.begins_with("https://") or meta_str.begins_with("http://"):
+		OS.shell_open(meta_str)
 
 
 func _copy_message_turn(turn_idx: int) -> void:
@@ -1138,7 +1195,7 @@ func _restore_chat_history() -> void:
 	if hist.is_empty():
 		_show_greeting()
 		return
-	chat_history.clear()
+	_clear_message_list()
 	_code_blocks.clear()
 	_chat_turns.clear()
 	var last_user_prompt := ""
@@ -1156,7 +1213,7 @@ func _restore_chat_history() -> void:
 			last_user_hist_idx = i
 			_append_message(sender, content, true, "", i, content)
 		else:
-			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content)
+			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true)
 
 
 func _record_prompt_history(prompt_text: String) -> void:
