@@ -74,7 +74,9 @@ var _active_prompt_text: String = ""
 var _active_prompt_attachments: Array[String] = []
 var _active_prompt_hist_idx: int = -1
 var _streaming_row: Control = null
+var _streaming_col: Control = null
 var _streaming_rtl: RichTextLabel = null
+var _streaming_dots: Control = null
 var _streaming_text: String = ""
 var _last_stream_render_msec: int = -1000
 const STREAM_RENDER_INTERVAL_MSEC := 65
@@ -303,41 +305,35 @@ func _update_send_button_state() -> void:
 		_assign_button_icon(send_button, IconLoader.SEND_SVG, "ArrowUp", 16)
 
 
-func set_idle() -> void:
-	_is_busy = false
+func _show_header_brand() -> void:
 	if _spin_tween and _spin_tween.is_valid():
 		_spin_tween.kill()
 		_spin_tween = null
 	if is_instance_valid(status_icon):
-		status_icon.visible = false
-		status_icon.rotation = 0.0
-		status_icon.texture = null
-	if is_instance_valid(status_label):
-		status_label.visible = false
-		status_label.text = ""
-	_update_send_button_state()
-
-
-func set_busy(message: String = "Thinking...") -> void:
-	_is_busy = true
-	if _spin_tween and _spin_tween.is_valid():
-		_spin_tween.kill()
-		_spin_tween = null
-	var icon: Texture2D = _icons.get_indicator_icon(self, "busy") if _icons else null
-	if is_instance_valid(status_icon):
-		status_icon.texture = icon
+		status_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		status_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		status_icon.custom_minimum_size = Vector2(16, 16)
+		status_icon.texture = ResourceLoader.load(ChatBubbles.MASCOT_ICON_PATH) as Texture2D if ResourceLoader.exists(ChatBubbles.MASCOT_ICON_PATH) else null
 		status_icon.modulate = Color.WHITE
 		status_icon.pivot_offset = Vector2(8, 8)
 		status_icon.rotation = 0.0
-		status_icon.visible = (icon != null)
-		if icon != null:
-			_spin_tween = create_tween().set_loops()
-			_spin_tween.tween_property(status_icon, "rotation", TAU, 1.0).from(0.0)
+		status_icon.visible = (status_icon.texture != null)
 	if is_instance_valid(status_label):
-		status_label.text = message
-		status_label.tooltip_text = message
-		status_label.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75, 1.0))
-		status_label.visible = not message.is_empty()
+		status_label.text = "LittleHelper"
+		status_label.tooltip_text = ""
+		status_label.add_theme_color_override("font_color", Color(0.45, 0.80, 0.98, 0.95))
+		status_label.visible = true
+
+
+func set_idle() -> void:
+	_is_busy = false
+	_show_header_brand()
+	_update_send_button_state()
+
+
+func set_busy(_message: String = "Thinking...") -> void:
+	_is_busy = true
+	_show_header_brand()
 	_update_send_button_state()
 
 
@@ -641,15 +637,35 @@ func _build_mode_status_text() -> String:
 
 
 func _clear_streaming_bubble() -> void:
+	if is_instance_valid(_streaming_dots):
+		ChatBubbles.stop_thinking_wave(_streaming_dots)
 	if is_instance_valid(_streaming_row):
 		var parent := _streaming_row.get_parent()
 		if is_instance_valid(parent):
 			parent.remove_child(_streaming_row)
 		_streaming_row.queue_free()
 	_streaming_row = null
+	_streaming_col = null
 	_streaming_rtl = null
+	_streaming_dots = null
 	_streaming_text = ""
 	_last_stream_render_msec = -1000
+
+
+func _show_thinking_bubble() -> void:
+	if not is_instance_valid(message_list):
+		return
+	if is_instance_valid(_streaming_row):
+		return
+	var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked, true)
+	_streaming_row = created["row"]
+	_streaming_col = created["col"]
+	_streaming_rtl = created["rtl"]
+	_streaming_dots = created["dots"]
+	_hide_starter_chips()
+	message_list.add_child(_streaming_row)
+	ChatBubbles.start_thinking_wave(_streaming_dots)
+	_scroll_to_bottom()
 
 
 func _on_llm_stream_chunk(_delta_text: String, full_text: String) -> void:
@@ -658,11 +674,22 @@ func _on_llm_stream_chunk(_delta_text: String, full_text: String) -> void:
 		return
 	var is_new := false
 	if not is_instance_valid(_streaming_row) or not is_instance_valid(_streaming_rtl):
-		var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked)
+		var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked, false)
 		_streaming_row = created["row"]
+		_streaming_col = created["col"]
 		_streaming_rtl = created["rtl"]
+		_streaming_dots = created["dots"]
 		_hide_starter_chips()
 		message_list.add_child(_streaming_row)
+		is_new = true
+	
+	if is_instance_valid(_streaming_dots) and _streaming_dots.visible:
+		ChatBubbles.stop_thinking_wave(_streaming_dots)
+		_streaming_dots.visible = false
+		if is_instance_valid(_streaming_col):
+			_streaming_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_streaming_col.size_flags_stretch_ratio = 0.94
+		_streaming_rtl.visible = true
 		is_new = true
 	
 	var now_msec := Time.get_ticks_msec()
@@ -716,6 +743,7 @@ func _on_llm_error(error_msg: String) -> void:
 func _on_llm_status_changed(busy: bool, msg: String) -> void:
 	if busy:
 		set_busy(msg if not msg.is_empty() else "Thinking...")
+		_show_thinking_bubble()
 	else:
 		set_idle()
 
@@ -737,8 +765,12 @@ func _on_clear_pressed() -> void:
 
 
 func _clear_message_list() -> void:
+	if is_instance_valid(_streaming_dots):
+		ChatBubbles.stop_thinking_wave(_streaming_dots)
 	_streaming_row = null
+	_streaming_col = null
 	_streaming_rtl = null
+	_streaming_dots = null
 	_streaming_text = ""
 	_last_stream_render_msec = -1000
 	if not is_instance_valid(message_list):

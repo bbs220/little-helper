@@ -161,16 +161,93 @@ static func _create_user_row(
 	return row
 
 
-static func create_streaming_ai_row(theme_colors: Dictionary, meta_cb: Callable) -> Dictionary:
+static func create_streaming_ai_row(theme_colors: Dictionary, meta_cb: Callable, show_thinking: bool = false) -> Dictionary:
 	var shell := _create_ai_shell("AiStreamingTurn", theme_colors)
 	var row: HBoxContainer = shell["row"]
+	var col: VBoxContainer = shell["col"]
 	var vbox: VBoxContainer = shell["vbox"]
+	
+	if show_thinking:
+		col.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	
+	var dots_row := _create_thinking_dots_row(theme_colors)
+	dots_row.visible = show_thinking
+	vbox.add_child(dots_row)
+	
 	var rtl := _make_body_rtl("", meta_cb)
 	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rtl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rtl.add_theme_constant_override("line_separation", 2)
+	rtl.visible = not show_thinking
 	vbox.add_child(rtl)
-	return {"row": row, "rtl": rtl}
+	return {"row": row, "col": col, "rtl": rtl, "dots": dots_row}
+
+
+static func _create_thinking_dots_row(theme_colors: Dictionary) -> HBoxContainer:
+	var dots_row := HBoxContainer.new()
+	dots_row.name = "ThinkingDots"
+	dots_row.add_theme_constant_override("separation", 5)
+	dots_row.custom_minimum_size = Vector2(0, 18)
+	dots_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	dots_row.tooltip_text = "Thinking..."
+	
+	var accent: Color = theme_colors.get("accent", Color(0.45, 0.80, 0.98, 1.0))
+	var dot_color := Color(accent.r, accent.g, accent.b, 0.92).lerp(Color(0.85, 0.92, 1.0, 0.92), 0.35)
+	var dot_style := StyleBoxFlat.new()
+	dot_style.bg_color = dot_color
+	dot_style.set_corner_radius_all(4)
+	
+	var dot_nodes: Array[Panel] = []
+	for i in range(3):
+		var slot := Control.new()
+		slot.name = "DotSlot_%d" % i
+		slot.custom_minimum_size = Vector2(7, 16)
+		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		
+		var dot := Panel.new()
+		dot.name = "Dot_%d" % i
+		dot.size = Vector2(6, 6)
+		dot.position = Vector2(0, 7)
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dot.add_theme_stylebox_override("panel", dot_style)
+		dot.modulate.a = 0.45
+		slot.add_child(dot)
+		dots_row.add_child(slot)
+		dot_nodes.append(dot)
+	
+	dots_row.set_meta("dot_nodes", dot_nodes)
+	return dots_row
+
+
+static func start_thinking_wave(dots_row: Control) -> Tween:
+	if not is_instance_valid(dots_row) or not dots_row.is_inside_tree():
+		return null
+	stop_thinking_wave(dots_row)
+	var dot_nodes: Array = dots_row.get_meta("dot_nodes", [])
+	if dot_nodes.is_empty():
+		return null
+	var tw := dots_row.create_tween().set_loops()
+	tw.tween_method(func(phase: float):
+		for i in range(dot_nodes.size()):
+			var dot: Control = dot_nodes[i]
+			if not is_instance_valid(dot):
+				return
+			var wave := sin(phase - float(i) * 0.95)
+			var lift := maxf(wave, 0.0)
+			dot.position.y = 7.0 - lift * 5.0
+			dot.modulate.a = 0.45 + lift * 0.55
+	, 0.0, TAU, 1.05)
+	dots_row.set_meta("wave_tween", tw)
+	return tw
+
+
+static func stop_thinking_wave(dots_row: Control) -> void:
+	if not is_instance_valid(dots_row) or not dots_row.has_meta("wave_tween"):
+		return
+	var tw = dots_row.get_meta("wave_tween")
+	if tw is Tween and tw.is_valid():
+		tw.kill()
+	dots_row.remove_meta("wave_tween")
 
 
 static func _create_ai_shell(row_name: String, theme_colors: Dictionary) -> Dictionary:
@@ -201,22 +278,6 @@ static func _create_ai_shell(row_name: String, theme_colors: Dictionary) -> Dict
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 6)
 	bubble.add_child(vbox)
-	
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 6)
-	if ResourceLoader.exists(MASCOT_ICON_PATH):
-		var avatar := TextureRect.new()
-		avatar.custom_minimum_size = Vector2(16, 16)
-		avatar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		avatar.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		avatar.texture = ResourceLoader.load(MASCOT_ICON_PATH) as Texture2D
-		header.add_child(avatar)
-	var name_lbl := Label.new()
-	name_lbl.text = "LittleHelper"
-	name_lbl.add_theme_font_size_override("font_size", 12)
-	name_lbl.add_theme_color_override("font_color", Color(0.45, 0.80, 0.98, 0.95))
-	header.add_child(name_lbl)
-	vbox.add_child(header)
 	
 	return {"row": row, "col": col, "vbox": vbox}
 
