@@ -734,7 +734,24 @@ func _append_message(sender: String, message: String, show_actions: bool = true,
 	}
 	var turn_idx := _chat_turns.size()
 	_chat_turns.append(turn)
+	if turn_idx > 0:
+		_hide_starter_chips()
 	_render_turn(turn_idx, turn)
+
+
+func _hide_starter_chips() -> void:
+	if not is_instance_valid(message_list):
+		return
+	for child in message_list.get_children():
+		var chips := child.find_child("StarterChips", true, false)
+		if is_instance_valid(chips):
+			chips.visible = false
+
+
+func _on_starter_prompt_pressed(prompt_text: String) -> void:
+	if _is_busy:
+		return
+	_on_prompt_submitted(prompt_text)
 
 
 func _rebuild_chat_history() -> void:
@@ -764,6 +781,7 @@ func _render_turn(turn_idx: int, turn: Dictionary) -> void:
 	elif sender == "LittleHelper" and (message.contains("```gdscript") or message.contains("```")):
 		formatted = _inject_code_actions(message)
 	
+	var starter_cb: Callable = _on_starter_prompt_pressed if (bool(turn.get("is_greeting", false)) and _chat_turns.size() == 1) else Callable()
 	var row := ChatBubbles.create_turn_row(
 		turn_idx,
 		turn,
@@ -777,7 +795,8 @@ func _render_turn(turn_idx: int, turn: Dictionary) -> void:
 		_retry_message_turn,
 		_copy_message_turn,
 		segments,
-		_show_timestamps
+		_show_timestamps,
+		starter_cb
 	)
 	message_list.add_child(row)
 	_scroll_to_bottom()

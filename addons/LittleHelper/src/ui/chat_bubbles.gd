@@ -21,7 +21,8 @@ static func create_turn_row(
 	retry_cb: Callable,
 	copy_cb: Callable,
 	segments: Array = [],
-	show_timestamps: bool = true
+	show_timestamps: bool = true,
+	starter_cb: Callable = Callable()
 ) -> Control:
 	var sender: String = str(turn.get("sender", "LittleHelper"))
 	var show_actions: bool = bool(turn.get("show_actions", false))
@@ -31,7 +32,7 @@ static func create_turn_row(
 		return _create_notice_row(formatted_body, str(turn.get("raw_copy", formatted_body)), avail_width, theme_colors, meta_cb)
 	if sender == "You":
 		return _create_user_row(turn_idx, turn, formatted_body, avail_width, theme_colors, icons, host, meta_cb, edit_cb, copy_cb, show_timestamps)
-	return _create_ai_row(turn_idx, turn, formatted_body, theme_colors, icons, host, meta_cb, retry_cb, copy_cb, segments, show_timestamps)
+	return _create_ai_row(turn_idx, turn, formatted_body, theme_colors, icons, host, meta_cb, retry_cb, copy_cb, segments, show_timestamps, starter_cb)
 
 
 static func refresh_row_timestamp(row: Control, show_timestamps: bool, now_ts: int = -1) -> void:
@@ -171,7 +172,8 @@ static func _create_ai_row(
 	retry_cb: Callable,
 	copy_cb: Callable,
 	segments: Array = [],
-	show_timestamps: bool = true
+	show_timestamps: bool = true,
+	starter_cb: Callable = Callable()
 ) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.name = "AiTurn_%d" % turn_idx
@@ -254,8 +256,66 @@ static func _create_ai_row(
 		if unix_ts > 0:
 			actions.add_child(_make_timestamp_button(unix_ts, bot_tint, show_timestamps))
 		col.add_child(actions)
+	elif bool(turn.get("is_greeting", false)) and starter_cb.is_valid():
+		col.add_child(_make_starter_chips(theme_colors, icons, starter_cb))
 	
 	return row
+
+
+static func _make_starter_chips(theme_colors: Dictionary, icons: RefCounted, starter_cb: Callable) -> HFlowContainer:
+	var flow := HFlowContainer.new()
+	flow.name = "StarterChips"
+	flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	
+	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
+	var dark_1: Color = theme_colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
+	var border: Color = theme_colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
+	var accent: Color = theme_colors.get("accent", Color(0.35, 0.62, 0.95, 1.0))
+	
+	var normal_sb := StyleBoxFlat.new()
+	normal_sb.bg_color = bg.lerp(dark_1, 0.35)
+	normal_sb.border_color = Color(border.r, border.g, border.b, 0.45)
+	normal_sb.set_border_width_all(1)
+	normal_sb.set_corner_radius_all(12)
+	normal_sb.content_margin_left = 10
+	normal_sb.content_margin_right = 10
+	normal_sb.content_margin_top = 4
+	normal_sb.content_margin_bottom = 4
+	
+	var hover_sb := normal_sb.duplicate()
+	hover_sb.bg_color = bg.lerp(accent, 0.20)
+	hover_sb.border_color = Color(accent.r, accent.g, accent.b, 0.70)
+	
+	var chips := [
+		{"label": "Explain @script", "prompt": "Explain what @script does and suggest improvements", "svg": IconLoader.SCRIPT_SVG},
+		{"label": "Inspect @tree", "prompt": "Inspect @tree and summarize the scene structure", "svg": IconLoader.TREE_SVG},
+		{"label": "Check @logs", "prompt": "Check @logs for any errors or warnings and explain how to fix them", "svg": IconLoader.TERMINAL_SVG},
+		{"label": "/help", "prompt": "/help", "svg": IconLoader.BOLT_SVG},
+	]
+	for item in chips:
+		var btn := Button.new()
+		btn.text = item["label"]
+		btn.tooltip_text = item["prompt"]
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_color_override("font_color", Color(0.80, 0.86, 0.94, 0.92))
+		btn.add_theme_color_override("font_hover_color", Color.WHITE)
+		btn.add_theme_color_override("icon_normal_color", Color(0.55, 0.80, 0.98, 0.90))
+		btn.add_theme_color_override("icon_hover_color", Color.WHITE)
+		btn.add_theme_stylebox_override("normal", normal_sb)
+		btn.add_theme_stylebox_override("hover", hover_sb)
+		btn.add_theme_stylebox_override("pressed", hover_sb)
+		btn.add_theme_stylebox_override("focus", hover_sb)
+		if icons and icons.has_method("get_svg_icon"):
+			var tex: Texture2D = icons.get_svg_icon(item["svg"], 12)
+			if tex:
+				btn.icon = tex
+		btn.pressed.connect(starter_cb.bind(item["prompt"]))
+		flow.add_child(btn)
+	
+	return flow
 
 
 static func _make_code_card(

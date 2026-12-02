@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Prompt Tooltip Toggle**: Added a `Show prompt keyboard shortcut tooltips` checkbox under In-Engine Settings so users can hide hover tooltips on the prompt box and input controls while typing.
 - **Markdown-to-BBCode Renderer & Native Code Cards**: Added `markdown_renderer.gd` and native Godot Editor `CodeEdit` cards (`CodeHighlighter` + editor theme colors + header `Copy` / `Apply` / `Save` toolbar) so AI responses render clean headings, lists, inline code, links, and syntax-highlighted code blocks instead of raw Markdown or ragged `[bgcolor]` boxes.
 - **Message Timestamps & Visibility Toggle**: Added inline relative timestamps (`2s ago`, `4m ago`, `5h ago`, `2d ago`) beside both User and AI action icons with desktop hover tooltips, mobile-friendly tap-to-toggle full date/time (`December 2nd at 3:30 PM`), persistent unix timestamps in chat history, and a `Show message timestamps` toggle in In-Engine Settings.
+- **Empty-State Starter Prompts**: Added clickable wrapping starter chips (`Explain @script`, `Inspect @tree`, `Check @logs`, `/help`) under the greeting message that auto-hide once chatting begins.
 
 ### 🔧 Changed
 - **Chat Bubble Layout (Right User / Left AI)**: Replaced the flat single-stream `ChatHistory` label with a `ScrollContainer` (`ChatScroll`) and `MessageList` using subtle Godot-themed right-aligned User bubbles, left-aligned LittleHelper bubbles, compact centered notices, and ghost icon-only message actions (`Edit`, `Retry`, `Copy`).
