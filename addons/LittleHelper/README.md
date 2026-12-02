@@ -202,44 +202,6 @@ When connected via MCP, external agents have access to 24 real-time tools:
 
 ---
 
-## 📁 Directory Structure
-
-```text
-addons/LittleHelper/
-├── plugin.cfg                  # Plugin metadata & editor registration
-├── little_helper.gd            # Plugin lifecycle entry script
-├── icon.svg                    # Mascot avatar & editor icon
-├── LICENSE.txt                 # MIT License
-├── README.md                   # Plugin documentation
-├── demo/
-│   ├── demo.gd                 # Demo scene icon loader script
-│   └── demo.tscn               # Standalone test/welcome scene (F5)
-├── bridge/
-│   └── mcp_bridge.js           # Lightweight Node.js stdio MCP bridge
-├── src/
-│   ├── core/
-│   │   ├── tool_registry.gd    # Central tool dispatcher & aggregator
-│   │   ├── bridge_server.gd    # Localhost TCP JSON-RPC bridge server
-│   │   └── plugin_updater.gd   # In-engine GitHub release checker & ZIP updater
-│   ├── tools/
-│   │   ├── tool_utils.gd       # Shared engine utilities & variant sanitizing
-│   │   ├── scene_tools.gd      # Scene hierarchy inspection & selection
-│   │   ├── node_tools.gd       # Node creation, reparenting & Undo/Redo mutations
-│   │   ├── project_tools.gd    # Scene lifecycle, debug logs & ProjectSettings
-│   │   └── code_tools.gd       # ClassDB reflection & dynamic GDScript evaluation
-│   ├── agent/
-│   │   └── llm_client.gd       # Native HTTPRequest multi-provider LLM client
-│   └── ui/
-│       ├── little_helper_dock.gd   # Main dock controller & chat stream
-│       ├── little_helper_dock.tscn # Dock user interface & settings panel
-│       ├── dock_settings.gd        # Settings drawer persistence & provider presets
-│       ├── slash_commands.gd       # Slash command router & @context collector
-│       └── icon_loader.gd          # SVG icon rasterizer, cache & theme icons
-└── icons/                      # Custom vector UI icons
-```
-
----
-
 ## 📄 License
 
 MIT License. Free to use, modify, and distribute in any personal or commercial Godot project.
