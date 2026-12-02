@@ -905,8 +905,10 @@ func _write_and_reload_script(path: String, new_text: String, target_script: Scr
 				var cur_ed := se.get_current_editor()
 				if cur_ed and cur_ed.has_method("get_base_editor"):
 					var base := cur_ed.get_base_editor()
-					if base is TextEdit and base.text != new_text:
-						base.text = new_text
+					if base is TextEdit:
+						if base.text != new_text:
+							base.text = new_text
+						base.tag_saved_version()
 	return true
 
 
