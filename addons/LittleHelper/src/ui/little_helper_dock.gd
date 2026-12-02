@@ -79,6 +79,9 @@ var thinking_level_option: OptionButton = null
 var custom_instructions_edit: TextEdit = null
 var show_tooltips_check: CheckBox = null
 var _show_input_tooltips: bool = true
+var show_timestamps_check: CheckBox = null
+var _show_timestamps: bool = true
+var _timestamp_timer: Timer = null
 var _default_prompt_tooltip: String = ""
 var _default_attach_tooltip: String = ""
 var _usage_stats_button: Button = null
@@ -126,6 +129,13 @@ func _ready() -> void:
 	
 	_restore_chat_history()
 	_refresh_usage_display()
+	
+	_timestamp_timer = Timer.new()
+	_timestamp_timer.name = "TimestampRefreshTimer"
+	_timestamp_timer.wait_time = 30.0
+	_timestamp_timer.autostart = true
+	_timestamp_timer.timeout.connect(_refresh_message_timestamps)
+	add_child(_timestamp_timer)
 
 
 func _connect_signals() -> void:
@@ -253,6 +263,19 @@ func set_input_tooltips_enabled(enabled: bool) -> void:
 	if is_instance_valid(attach_button):
 		attach_button.tooltip_text = _default_attach_tooltip if enabled else ""
 	_update_send_button_state()
+
+
+func set_timestamps_enabled(enabled: bool) -> void:
+	_show_timestamps = enabled
+	_refresh_message_timestamps()
+
+
+func _refresh_message_timestamps() -> void:
+	if not is_instance_valid(message_list):
+		return
+	var now_ts := int(Time.get_unix_time_from_system())
+	for child in message_list.get_children():
+		ChatBubbles.refresh_row_timestamp(child, _show_timestamps, now_ts)
 
 
 func _update_send_button_state() -> void:
@@ -695,8 +718,9 @@ func _apply_scroll_to_bottom() -> void:
 		chat_scroll.scroll_vertical = int(ceilf(vbar.max_value))
 
 
-func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false) -> void:
+func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1) -> void:
 	var copy_text := raw_copy if not raw_copy.is_empty() else message
+	var resolved_ts := timestamp if timestamp >= 0 else (int(Time.get_unix_time_from_system()) if show_actions else 0)
 	var turn := {
 		"sender": sender,
 		"message": message,
@@ -706,6 +730,7 @@ func _append_message(sender: String, message: String, show_actions: bool = true,
 		"llm_history_index": llm_hist_idx,
 		"is_greeting": is_greeting,
 		"is_markdown": is_markdown,
+		"timestamp": resolved_ts,
 	}
 	var turn_idx := _chat_turns.size()
 	_chat_turns.append(turn)
@@ -751,7 +776,8 @@ func _render_turn(turn_idx: int, turn: Dictionary) -> void:
 		_edit_message_turn,
 		_retry_message_turn,
 		_copy_message_turn,
-		segments
+		segments,
+		_show_timestamps
 	)
 	message_list.add_child(row)
 	_scroll_to_bottom()
@@ -1204,6 +1230,7 @@ func _restore_chat_history() -> void:
 		var m := hist[i]
 		var sender := "You" if m.get("role") == "user" else "LittleHelper"
 		var content: String = str(m.get("content", ""))
+		var ts := int(m.get("timestamp", 0))
 		if sender == "You":
 			var ctx_pos := content.find("\n\n[Active Editor Context]")
 			if ctx_pos != -1:
@@ -1211,9 +1238,9 @@ func _restore_chat_history() -> void:
 			_record_prompt_history(content)
 			last_user_prompt = content
 			last_user_hist_idx = i
-			_append_message(sender, content, true, "", i, content)
+			_append_message(sender, content, true, "", i, content, false, false, ts)
 		else:
-			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true)
+			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true, ts)
 
 
 func _record_prompt_history(prompt_text: String) -> void:

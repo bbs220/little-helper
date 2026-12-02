@@ -5,6 +5,7 @@ extends RefCounted
 
 const IconLoader = preload("res://addons/LittleHelper/src/ui/icon_loader.gd")
 const MASCOT_ICON_PATH := "res://addons/LittleHelper/icon.svg"
+const _MONTH_NAMES := ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
 
 static func create_turn_row(
@@ -19,7 +20,8 @@ static func create_turn_row(
 	edit_cb: Callable,
 	retry_cb: Callable,
 	copy_cb: Callable,
-	segments: Array = []
+	segments: Array = [],
+	show_timestamps: bool = true
 ) -> Control:
 	var sender: String = str(turn.get("sender", "LittleHelper"))
 	var show_actions: bool = bool(turn.get("show_actions", false))
@@ -28,8 +30,63 @@ static func create_turn_row(
 	if sender == "LittleHelper" and not show_actions and not is_greeting:
 		return _create_notice_row(formatted_body, str(turn.get("raw_copy", formatted_body)), avail_width, theme_colors, meta_cb)
 	if sender == "You":
-		return _create_user_row(turn_idx, turn, formatted_body, avail_width, theme_colors, icons, host, meta_cb, edit_cb, copy_cb)
-	return _create_ai_row(turn_idx, turn, formatted_body, theme_colors, icons, host, meta_cb, retry_cb, copy_cb, segments)
+		return _create_user_row(turn_idx, turn, formatted_body, avail_width, theme_colors, icons, host, meta_cb, edit_cb, copy_cb, show_timestamps)
+	return _create_ai_row(turn_idx, turn, formatted_body, theme_colors, icons, host, meta_cb, retry_cb, copy_cb, segments, show_timestamps)
+
+
+static func refresh_row_timestamp(row: Control, show_timestamps: bool, now_ts: int = -1) -> void:
+	if not is_instance_valid(row):
+		return
+	var ts_btn := row.find_child("TimestampButton", true, false) as Button
+	if not is_instance_valid(ts_btn):
+		return
+	var unix_ts := int(ts_btn.get_meta("unix_timestamp", 0))
+	ts_btn.visible = show_timestamps and unix_ts > 0
+	if ts_btn.visible and not bool(ts_btn.get_meta("show_full_ts", false)):
+		ts_btn.text = format_relative_timestamp(unix_ts, now_ts)
+
+
+static func format_relative_timestamp(unix_ts: int, now_ts: int = -1) -> String:
+	if unix_ts <= 0:
+		return ""
+	var cur := now_ts if now_ts >= 0 else int(Time.get_unix_time_from_system())
+	var diff := maxi(cur - unix_ts, 0)
+	if diff < 2:
+		return "just now"
+	if diff < 60:
+		return "%ds ago" % diff
+	if diff < 3600:
+		return "%dm ago" % int(diff / 60)
+	if diff < 86400:
+		return "%dh ago" % int(diff / 3600)
+	return "%dd ago" % int(diff / 86400)
+
+
+static func format_full_timestamp(unix_ts: int) -> String:
+	if unix_ts <= 0:
+		return ""
+	var bias_min := int(Time.get_time_zone_from_system().get("bias", 0))
+	var dt := Time.get_datetime_dict_from_unix_time(unix_ts + bias_min * 60)
+	var month_idx := clampi(int(dt.get("month", 1)), 1, 12)
+	var day := int(dt.get("day", 1))
+	var hour24 := int(dt.get("hour", 0))
+	var minute := int(dt.get("minute", 0))
+	var ampm := "AM" if hour24 < 12 else "PM"
+	var hour12 := hour24 % 12
+	if hour12 == 0:
+		hour12 = 12
+	return "%s %d%s at %d:%02d %s" % [_MONTH_NAMES[month_idx], day, _ordinal_suffix(day), hour12, minute, ampm]
+
+
+static func _ordinal_suffix(day: int) -> String:
+	var mod100 := day % 100
+	if mod100 >= 11 and mod100 <= 13:
+		return "th"
+	match day % 10:
+		1: return "st"
+		2: return "nd"
+		3: return "rd"
+		_: return "th"
 
 
 static func update_row_width(row: Control, avail_width: float) -> void:
@@ -55,7 +112,8 @@ static func _create_user_row(
 	_host: Control,
 	meta_cb: Callable,
 	edit_cb: Callable,
-	copy_cb: Callable
+	copy_cb: Callable,
+	show_timestamps: bool = true
 ) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.name = "UserTurn_%d" % turn_idx
@@ -92,6 +150,9 @@ static func _create_user_row(
 		actions.alignment = BoxContainer.ALIGNMENT_END
 		actions.add_theme_constant_override("separation", 2)
 		var user_tint := Color(0.72, 0.78, 0.86, 0.60)
+		var unix_ts := int(turn.get("timestamp", 0))
+		if unix_ts > 0:
+			actions.add_child(_make_timestamp_button(unix_ts, user_tint, show_timestamps))
 		actions.add_child(_make_ghost_icon_button("Edit & resend", IconLoader.EDIT_SVG, user_tint, icons, edit_cb.bind(turn_idx)))
 		actions.add_child(_make_ghost_icon_button("Copy message", IconLoader.COPY_SVG, user_tint, icons, copy_cb.bind(turn_idx)))
 		col.add_child(actions)
@@ -109,7 +170,8 @@ static func _create_ai_row(
 	meta_cb: Callable,
 	retry_cb: Callable,
 	copy_cb: Callable,
-	segments: Array = []
+	segments: Array = [],
+	show_timestamps: bool = true
 ) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.name = "AiTurn_%d" % turn_idx
@@ -188,6 +250,9 @@ static func _create_ai_row(
 		if has_retry:
 			actions.add_child(_make_ghost_icon_button("Retry response", IconLoader.CIRCLE_ARROW_SVG, bot_tint, icons, retry_cb.bind(turn_idx)))
 		actions.add_child(_make_ghost_icon_button("Copy message", IconLoader.COPY_SVG, bot_tint, icons, copy_cb.bind(turn_idx)))
+		var unix_ts := int(turn.get("timestamp", 0))
+		if unix_ts > 0:
+			actions.add_child(_make_timestamp_button(unix_ts, bot_tint, show_timestamps))
 		col.add_child(actions)
 	
 	return row
@@ -456,6 +521,38 @@ static func _make_ghost_icon_button(tooltip: String, svg_path: String, tint: Col
 			btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if pressed_cb.is_valid():
 		btn.pressed.connect(pressed_cb)
+	return btn
+
+
+static func _make_timestamp_button(unix_ts: int, tint: Color, visible_on_init: bool) -> Button:
+	var btn := Button.new()
+	btn.name = "TimestampButton"
+	btn.flat = true
+	btn.visible = visible_on_init
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn.set_meta("unix_timestamp", unix_ts)
+	btn.set_meta("show_full_ts", false)
+	btn.text = format_relative_timestamp(unix_ts)
+	btn.tooltip_text = format_full_timestamp(unix_ts)
+	btn.add_theme_font_size_override("font_size", 11)
+	btn.add_theme_color_override("font_color", Color(tint.r, tint.g, tint.b, 0.55))
+	btn.add_theme_color_override("font_hover_color", Color(tint.r, tint.g, tint.b, 0.95))
+	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	var pad := StyleBoxEmpty.new()
+	pad.content_margin_left = 4
+	pad.content_margin_right = 4
+	pad.content_margin_top = 1
+	pad.content_margin_bottom = 1
+	btn.add_theme_stylebox_override("normal", pad)
+	btn.add_theme_stylebox_override("hover", pad)
+	btn.add_theme_stylebox_override("pressed", pad)
+	btn.add_theme_stylebox_override("focus", pad)
+	btn.pressed.connect(func():
+		var show_full := not bool(btn.get_meta("show_full_ts", false))
+		btn.set_meta("show_full_ts", show_full)
+		var ts := int(btn.get_meta("unix_timestamp", 0))
+		btn.text = format_full_timestamp(ts) if show_full else format_relative_timestamp(ts)
+	)
 	return btn
 
 

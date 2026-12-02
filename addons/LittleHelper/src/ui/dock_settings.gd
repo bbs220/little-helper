@@ -105,6 +105,14 @@ func _setup_thinking_and_instructions_ui() -> void:
 	_dock.show_tooltips_check.button_pressed = true
 	_dock.show_tooltips_check.toggled.connect(func(pressed: bool): _dock.set_input_tooltips_enabled(pressed))
 	_dock.direct_ai_section.add_child(_dock.show_tooltips_check)
+	
+	_dock.show_timestamps_check = CheckBox.new()
+	_dock.show_timestamps_check.name = "ShowTimestampsCheck"
+	_dock.show_timestamps_check.text = "Show message timestamps"
+	_dock.show_timestamps_check.tooltip_text = "Show inline message timestamps (tap to toggle full date & time)"
+	_dock.show_timestamps_check.button_pressed = true
+	_dock.show_timestamps_check.toggled.connect(func(pressed: bool): _dock.set_timestamps_enabled(pressed))
+	_dock.direct_ai_section.add_child(_dock.show_timestamps_check)
 
 
 func on_provider_selected(index: int, update_defaults: bool = true) -> void:
@@ -143,6 +151,10 @@ func load_settings() -> void:
 		if is_instance_valid(_dock.show_tooltips_check):
 			_dock.show_tooltips_check.button_pressed = show_tips
 		_dock.set_input_tooltips_enabled(show_tips)
+		var show_ts := bool(config.get_value("general", "show_timestamps", true))
+		if is_instance_valid(_dock.show_timestamps_check):
+			_dock.show_timestamps_check.button_pressed = show_ts
+		_dock.set_timestamps_enabled(show_ts)
 		
 		_dock.mcp_port_input.text = str(int(config.get_value("bridge", "port", 9099)))
 		update_mcp_snippet()
@@ -156,6 +168,9 @@ func load_settings() -> void:
 		if is_instance_valid(_dock.show_tooltips_check):
 			_dock.show_tooltips_check.button_pressed = true
 		_dock.set_input_tooltips_enabled(true)
+		if is_instance_valid(_dock.show_timestamps_check):
+			_dock.show_timestamps_check.button_pressed = true
+		_dock.set_timestamps_enabled(true)
 		_dock.mcp_port_input.text = "9099"
 		update_mcp_snippet()
 
@@ -219,6 +234,9 @@ func save_settings() -> void:
 	if is_instance_valid(_dock.show_tooltips_check):
 		config.set_value("general", "show_input_tooltips", _dock.show_tooltips_check.button_pressed)
 		_dock.set_input_tooltips_enabled(_dock.show_tooltips_check.button_pressed)
+	if is_instance_valid(_dock.show_timestamps_check):
+		config.set_value("general", "show_timestamps", _dock.show_timestamps_check.button_pressed)
+		_dock.set_timestamps_enabled(_dock.show_timestamps_check.button_pressed)
 	
 	config.set_value("bridge", "enabled", _dock.mode_option.selected == 1)
 	config.set_value("bridge", "port", int(_dock.mcp_port_input.text.strip_edges()))

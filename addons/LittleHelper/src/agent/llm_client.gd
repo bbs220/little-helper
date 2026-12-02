@@ -47,7 +47,11 @@ func load_history() -> Array[Dictionary]:
 		_history.clear()
 		for item in json.get_data():
 			if item is Dictionary and item.has("role") and item.has("content"):
-				_history.append({"role": str(item["role"]), "content": str(item["content"])})
+				_history.append({
+					"role": str(item["role"]),
+					"content": str(item["content"]),
+					"timestamp": int(item.get("timestamp", 0)),
+				})
 	return _history
 
 
@@ -66,6 +70,15 @@ func clear_history() -> void:
 
 func get_history_count() -> int:
 	return _history.size()
+
+
+func _build_api_messages(system_prompt: String = "") -> Array:
+	var msgs := []
+	if not system_prompt.is_empty():
+		msgs.append({"role": "system", "content": system_prompt})
+	for m in _history:
+		msgs.append({"role": str(m.get("role", "user")), "content": str(m.get("content", ""))})
+	return msgs
 
 
 func truncate_history(new_size: int) -> void:
@@ -104,7 +117,11 @@ func send_chat(user_prompt: String) -> void:
 	status_changed.emit(true, "Thinking...")
 	
 	# Append to history
-	_history.append({"role": "user", "content": user_prompt})
+	_history.append({
+		"role": "user",
+		"content": user_prompt,
+		"timestamp": int(Time.get_unix_time_from_system()),
+	})
 	# Limit history to last 10 messages
 	if _history.size() > 10:
 		_history = _history.slice(_history.size() - 10)
@@ -121,13 +138,9 @@ func send_chat(user_prompt: String) -> void:
 			if not api_key.is_empty():
 				headers.append("Authorization: Bearer " + api_key)
 			
-			var msgs := [{"role": "system", "content": sys_prompt}]
-			for m in _history:
-				msgs.append(m)
-			
 			body_dict = {
 				"model": model,
-				"messages": msgs,
+				"messages": _build_api_messages(sys_prompt),
 				"temperature": temperature
 			}
 			if url.is_empty():
@@ -138,14 +151,10 @@ func send_chat(user_prompt: String) -> void:
 			headers.append("x-api-key: " + api_key)
 			headers.append("anthropic-version: 2023-06-01")
 			
-			var msgs := []
-			for m in _history:
-				msgs.append({"role": m["role"], "content": m["content"]})
-			
 			body_dict = {
 				"model": model,
 				"system": sys_prompt,
-				"messages": msgs,
+				"messages": _build_api_messages(),
 				"max_tokens": 2048,
 				"temperature": temperature
 			}
@@ -187,23 +196,17 @@ func send_chat(user_prompt: String) -> void:
 			
 			# If using native Ollama /api/chat endpoint
 			if url.ends_with("/api/chat"):
-				var msgs := [{"role": "system", "content": sys_prompt}]
-				for m in _history:
-					msgs.append(m)
 				body_dict = {
 					"model": model,
-					"messages": msgs,
+					"messages": _build_api_messages(sys_prompt),
 					"stream": false,
 					"options": {"temperature": temperature}
 				}
 			else:
 				# Ollama OpenAI-compatible endpoint (/v1/chat/completions)
-				var msgs := [{"role": "system", "content": sys_prompt}]
-				for m in _history:
-					msgs.append(m)
 				body_dict = {
 					"model": model,
-					"messages": msgs,
+					"messages": _build_api_messages(sys_prompt),
 					"temperature": temperature
 				}
 	
@@ -256,7 +259,11 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		request_failed.emit("Received empty response from LLM.")
 		return
 	
-	_history.append({"role": "assistant", "content": reply_text})
+	_history.append({
+		"role": "assistant",
+		"content": reply_text,
+		"timestamp": int(Time.get_unix_time_from_system()),
+	})
 	save_history()
 	
 	var turn_usage := _extract_usage(data, _current_provider)
