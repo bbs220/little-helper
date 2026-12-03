@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.3.0] - Unreleased
+## [1.3.0] - 2026-12-03
 
 ### ✨ Added
 - **Multi-Line Prompt Box & Request Cancel**: Upgraded the dock prompt input to an auto-expanding multi-line `TextEdit` (`Enter` to send, `Shift+Enter` for newline) and turned `Send` into a `Stop` button while requests are active.

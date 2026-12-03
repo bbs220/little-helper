@@ -21,19 +21,21 @@
 ## ✨ Features
 
 - **🎮 24 Native Engine Tools:** Live scene inspection, node creation/removal, scene instantiation, reparenting, property editing, resource creation, script writing/patching, signal wiring, project settings, ClassDB reflection, GDScript evaluation, scene management, project execution, and debug log tailing.
-- **📄 Direct Script Writing & Patching:** Write full `.gd` scripts to disk or patch targeted functions with one-click **[Apply to Script]** directly from chat code blocks.
-- **📎 Context Mentions (@) & Attachments (+):** Reference your active script (`@script`), selected node (`@node`), scene hierarchy (`@tree`), API docs (`@docs`), or debug logs (`@logs`) directly in prompts, or attach any project asset via the `+` menu.
+- **🤖 In-Engine Agent Tool Calling:** Multi-turn autonomous tool calling inside In-Engine Chat across OpenAI, Anthropic, Gemini, DeepSeek, Ollama, and Custom endpoints—with auto-execution for read/inspect tools, inline **Allow / Allow All / Deny** confirmation cards for scene/code edits, collapsible **Tools** activity logs, and a Settings toggle.
+- **⚡ Real-Time Streaming & Wave-Dots Thinking:** Zero-dependency `HTTPClient` SSE/NDJSON token streaming with an inline animated wave-dots indicator, partial-reply preservation on **Stop**, and collapsible `▸ Thinking` blocks for exposed reasoning across providers.
+- **💬 Modern Chat Bubbles & Native Code Cards:** Left/right bubble layout with Markdown-to-BBCode formatting, Godot Editor `CodeEdit` syntax-highlighted blocks (`Copy` / `Apply` / `Save`, diff confirmation preview + `[Revert]`), inline `Edit` / `Retry` / `Copy` actions, and toggleable relative/full timestamps.
+- **📎 Context Chips Bar & Fuzzy `@` File Search:** Reference active scripts (`@script`), selected nodes (`@node`), scene hierarchy (`@tree`), API docs (`@docs`), debug logs (`@logs`), or fuzzy-search any `res://` file in removable context pills above the multi-line prompt (`Enter` send, `Shift+Enter` newline, `Up`/`Down` history recall, empty-state starter chips).
 - **↩️ Full Undo / Redo:** Scene and resource modifications (`add_node`, `remove_node`, `instantiate_scene`, `reparent_node`, `set_node_property`, `create_resource`, `attach_script`, `connect_signal`) integrate with Godot's `EditorUndoRedoManager` (`Ctrl+Z` / `Ctrl+Y`).
 - **📚 In-Engine API Docs:** Look up real Godot 4 class methods, property signatures, and signals using the `/doc` command and `get_documentation` tool to eliminate hallucinated syntax.
-- **⚙️ Custom Instructions / Persona:** Set custom developer rules in Settings (e.g. static typing, specific architecture, 2D/3D project conventions).
-- **🔄 In-Engine 1-Click Updater:** Check GitHub Releases and download/install new addon versions directly from the Settings drawer, with automatic legacy-folder conflict detection on startup.
+- **⚙️ Custom Instructions & UI Controls:** Set custom developer rules/persona, toggle prompt keyboard tooltips, hide/show message timestamps, or disable in-engine agent tool calling in Settings.
+- **🔄 In-Engine 1-Click Updater:** Check GitHub Releases and perform clean-replace ZIP updates (preserving `.uid`/`.import` sidecars and pruning obsolete files) directly from the Settings drawer, with legacy-folder conflict detection.
 - **📊 Session Token Usage Stats:** Track normalized per-turn and cumulative session token usage across all providers plus active chat history context estimates from the dock header.
 - **🧠 Thinking / Reasoning Level:** Configure reasoning effort (`Default`, `Off / Minimal`, `Low`, `Medium`, `High`) in Settings for Gemini, OpenAI reasoning models, Claude, and Ollama.
 - **⌨️ Editor Command Palette:** Press `Ctrl+Shift+P` inside Godot for quick actions (`LittleHelper: Focus Dock`, `LittleHelper: Open Settings`, `LittleHelper: Check for Updates`).
-- **💾 Persistent Chat Sessions:** Chat history persists automatically across editor restarts in `user://little_helper_chat_history.json`.
+- **💾 Persistent Chat Sessions:** Chat history (including timestamps, thinking traces, and tool summaries) persists automatically across editor restarts in `user://little_helper_chat_history.json`.
 - **⚡ Slash Commands:** Quick editor shortcuts with autocompletion (`/selected`, `/select`, `/tree`, `/inspect`, `/tools`, `/doc`, `/script`, `/save`, `/open`, `/remove`, `/run`, `/stop`, `/logs`, `/setting`, `/eval`, `/clear`).
 - **🔒 Secure Credentials:** API keys are stored exclusively in `user://little_helper_settings.cfg`—never in `res://` or source control.
-- **📦 Zero External Dependencies:** In-engine chat uses Godot's native `HTTPRequest`. The MCP bridge uses standard Node.js built-ins (`net`, `readline`). No `npm install` or third-party packages required.
+- **📦 Zero External Dependencies:** In-engine streaming and chat use Godot's native `HTTPClient` / `HTTPRequest`. The MCP bridge uses standard Node.js built-ins (`net`, `readline`). No `npm install` or third-party packages required.
 
 ---
 
@@ -47,8 +49,8 @@
 
 ## 📋 Compatibility & Requirements
 
-- **Engine:** Godot 4.2+ (Tested on Godot 4.3 & 4.4).
-- **In-Engine Chat:** **Zero external dependencies.** Uses Godot's built-in `HTTPRequest`.
+- **Engine:** Godot 4.2+ (Tested through Godot 4.8 beta).
+- **In-Engine Chat:** **Zero external dependencies.** Uses Godot's built-in `HTTPClient` & `HTTPRequest`.
 - **MCP Bridge (Optional):** Requires [Node.js](https://nodejs.org/) (v18+ recommended) installed on your system only if you want to connect external agents (Cursor, Claude Desktop, Antigravity) via stdio MCP.
 
 ---
@@ -122,16 +124,16 @@ _(Tip: You can click the **"Copy MCP Config"** button inside the LittleHelper se
 
 ## 📎 Context Mentions (`@`) & Attachments (`+`)
 
-LittleHelper features a modern, auto-expanding multi-line prompt interface (`Enter` to send, `Shift+Enter` for a new line, `Up`/`Down` or `Alt+Up`/`Down` to recall prompt history, and `Stop` to cancel active requests):
+LittleHelper features an auto-expanding multi-line prompt interface (`Enter` to send, `Shift+Enter` for a new line, `Up`/`Down` or `Alt+Up`/`Down` to recall prompt history, and `Stop` to cancel active requests) with removable context chips above the input box:
 
 - **`+` Attach Button:** Click the `+` button beside the prompt to instantly attach the active script, selected node, scene hierarchy, debug logs, or browse project files (`.gd`, `.tscn`, `.tres`).
-- **`@` Mentions:** Type `@` anywhere in your message to trigger the context autocomplete menu:
+- **`@` Mentions & Project File Search:** Type `@` anywhere in your message to trigger the context & fuzzy `res://` file autocomplete menu:
   - **`@script`**: Injects the active GDScript currently open in Godot's Script Editor.
   - **`@node`**: Injects the currently selected node(s), class, and inspector properties.
   - **`@tree`**: Injects the active scene hierarchy summary.
   - **`@docs`**: Injects Godot 4 engine API references from ClassDB.
   - **`@logs`**: Injects recent Godot engine debug & error logs.
-  - **`res://...`**: Directly attach any project file path in your prompt.
+  - **`@<filename>` / `@Browse...`**: Fuzzy-matches `res://` project files and attaches them cleanly as removable chips.
 
 ---
 

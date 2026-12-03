@@ -34,6 +34,7 @@ const GODOT_PORT = (!isNaN(parsedPort) && parsedPort > 0 && parsedPort < 65536) 
 let godotSocket = null;
 let isConnected = false;
 let isConnecting = false;
+let isShuttingDown = false;
 let connectWaiters = [];
 let pendingRequests = new Map(); // id -> resolve
 let messageBuffer = '';
@@ -60,7 +61,7 @@ function ensureConnected() {
 }
 
 function connectToGodot() {
-  if (isConnecting || isConnected) return;
+  if (isShuttingDown || isConnecting || isConnected) return;
   isConnecting = true;
   godotSocket = new net.Socket();
 
@@ -103,8 +104,10 @@ function connectToGodot() {
       const waiter = connectWaiters.shift();
       waiter(false);
     }
-    log('Godot connection closed. Retrying in 2s...');
-    setTimeout(connectToGodot, 2000);
+    if (!isShuttingDown) {
+      log('Godot connection closed. Retrying in 2s...');
+      setTimeout(connectToGodot, 2000);
+    }
   });
 }
 
@@ -232,6 +235,15 @@ rl.on('line', async (line) => {
   // Fallback forward any other method to Godot
   const fallbackReply = await sendToGodot(msg);
   sendToMcp(fallbackReply);
+});
+
+rl.on('close', () => {
+  isShuttingDown = true;
+  if (godotSocket) {
+    godotSocket.destroy();
+    godotSocket = null;
+  }
+  process.exit(0);
 });
 
 // Start listening to Godot
