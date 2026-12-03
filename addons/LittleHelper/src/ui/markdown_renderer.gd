@@ -124,9 +124,10 @@ static func _render_block_line(line: String) -> String:
 	
 	var ulm := _ul_regex.search(line)
 	if ulm:
-		var indent_len := ulm.get_string(1).length()
-		var bullet := "•" if indent_len < 2 else "  ◦"
-		return "%s %s" % [bullet, _render_inline(ulm.get_string(2))]
+		var indent_len := ulm.get_string(1).replace("\t", "  ").length()
+		var level := mini(indent_len / 2, 4)
+		var indent_str := "   ".repeat(level)
+		return "%s• %s" % [indent_str, _render_inline(ulm.get_string(2))]
 	
 	var olm := _ol_regex.search(line)
 	if olm:
@@ -139,24 +140,32 @@ static func _render_block_line(line: String) -> String:
 static func _render_inline(text: String) -> String:
 	if text.is_empty():
 		return ""
-	# Split inline code spans first so brackets/underscores/stars inside `code` stay untouched
-	var out := ""
+	# Replace inline `code` spans with placeholders first so **bold** / *italic* / [links]
+	# still match across inline code (e.g. **`Player` script**), while keeping code contents raw.
+	var placeholders: Array[String] = []
+	var rebuilt := ""
 	var pos := 0
 	var n := text.length()
 	while pos < n:
 		var tick_start := text.find("`", pos)
 		if tick_start == -1:
-			out += _render_prose_segment(text.substr(pos))
+			rebuilt += text.substr(pos)
 			break
 		var tick_end := text.find("`", tick_start + 1)
 		if tick_end == -1:
-			out += _render_prose_segment(text.substr(pos))
+			rebuilt += text.substr(pos)
 			break
 		if tick_start > pos:
-			out += _render_prose_segment(text.substr(pos, tick_start - pos))
+			rebuilt += text.substr(pos, tick_start - pos)
 		var code_span := text.substr(tick_start + 1, tick_end - tick_start - 1)
-		out += "[color=#93d4ff][code]%s[/code][/color]" % _escape_bbcode(code_span)
+		var token := "\u001aLH_CODE_%d\u001a" % placeholders.size()
+		placeholders.append("[color=#93d4ff][code]%s[/code][/color]" % _escape_bbcode(code_span))
+		rebuilt += token
 		pos = tick_end + 1
+
+	var out := _render_prose_segment(rebuilt)
+	for i in range(placeholders.size()):
+		out = out.replace("\u001aLH_CODE_%d\u001a" % i, placeholders[i])
 	return out
 
 
@@ -204,7 +213,7 @@ static func _ensure_regexes() -> void:
 	_bold_italic_regex = RegEx.new()
 	_bold_italic_regex.compile("\\*\\*\\*([^\\n]+?)\\*\\*\\*")
 	_bold_regex = RegEx.new()
-	_bold_regex.compile("\\*\\*(?!\\s)([^\\n]+?)(?<!\\s)\\*\\*")
+	_bold_regex.compile("\\*\\*(?!\\*)([^\\n]+?)(?<!\\*)\\*\\*")
 	_bold_under_regex = RegEx.new()
 	_bold_under_regex.compile("(^|[\\s(])__(?!\\s)([^_\\n]+?)(?<!\\s)__(?=$|[\\s.,:;!?)])")
 	_italic_star_regex = RegEx.new()
