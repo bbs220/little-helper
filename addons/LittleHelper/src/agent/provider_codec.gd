@@ -56,9 +56,9 @@ static func build_system_prompt(settings: Dictionary, tools_enabled: bool = fals
 					root.scene_file_path if root.scene_file_path else "unsaved"
 				]
 
-	var base_prompt := "You are LittleHelper, an AI pair programmer embedded directly in the Godot 4 editor dock.\nEngine: Godot %s.%s\nProvide helpful, accurate, and idiomatic GDScript 2.0 advice. Format code blocks using ```gdscript." % [ver, active_scene_info]
+	var base_prompt := "You are LittleHelper, an AI pair programmer embedded directly in the Godot 4 editor dock.\nEngine: Godot %s.%s\nProvide helpful, accurate, and idiomatic GDScript 2.0 advice. Format code blocks using ```gdscript.\nAlways write strictly typed GDScript 2.0 (explicit variable types `var x: Type`, typed parameters, and explicit return types `-> ReturnType`, avoiding untyped Variant inference)." % [ver, active_scene_info]
 	if tools_enabled:
-		base_prompt += "\nYou have direct Godot editor tools (inspect scene tree/nodes/scripts/logs, query ClassDB, edit scenes with UndoRedo, patch/write scripts). Inspect relevant files or nodes with tools before guessing."
+		base_prompt += "\nYou have direct Godot editor tools (inspect scene tree/nodes/scripts/logs, query ClassDB, edit scenes with UndoRedo, patch/write scripts). Before writing or patching code or using unfamiliar/version-sensitive Godot 4 APIs, call `get_documentation` / `get_class_info` and `read_script` / `get_scene_tree` / `inspect_node` first instead of guessing."
 
 	var custom_inst: String = str(settings.get("custom_instructions", "")).strip_edges()
 	if not custom_inst.is_empty():

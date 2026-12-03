@@ -86,7 +86,7 @@ static func apply_panel_styles(
 	if is_instance_valid(chat_scroll):
 		chat_scroll.add_theme_stylebox_override("panel", make_recessed_scroll_style(bg, dark_2, border, 6, 8))
 	if is_instance_valid(settings_scroll):
-		settings_scroll.add_theme_stylebox_override("panel", make_recessed_scroll_style(bg, dark_2, border, 8, 8))
+		settings_scroll.add_theme_stylebox_override("panel", make_recessed_scroll_style(bg, dark_2, border, 10, 10))
 
 	apply_elevated_input_styles(prompt_input, bg, dark_1, border, accent, 6)
 	for input_ctrl in settings_inputs:

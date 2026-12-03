@@ -4,6 +4,7 @@ extends RefCounted
 ## Manages the LittleHelper Settings drawer UI, ConfigFile persistence, provider presets, and MCP snippet.
 
 const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
+const DockTheme = preload("res://addons/LittleHelper/src/ui/dock_theme.gd")
 
 const _PROVIDER_CONFIGS := {
 	0: {
@@ -11,47 +12,61 @@ const _PROVIDER_CONFIGS := {
 		"model": "gpt-4o",
 		"endpoint": "https://api.openai.com/v1/chat/completions",
 		"editable": true,
-		"placeholder": "sk-..."
+		"placeholder": "sk-...",
+		"key_link_text": "Get OpenAI API key ↗",
+		"key_url": "https://platform.openai.com/api-keys"
 	},
 	1: {
 		"label": "Anthropic (Claude)",
 		"model": "claude-3-5-sonnet-latest",
 		"endpoint": "https://api.anthropic.com/v1/messages",
 		"editable": true,
-		"placeholder": "sk-ant-..."
+		"placeholder": "sk-ant-...",
+		"key_link_text": "Get Anthropic API key ↗",
+		"key_url": "https://console.anthropic.com/settings/keys"
 	},
 	2: {
 		"label": "Google Gemini",
 		"model": "gemini-flash-lite-latest",
 		"endpoint": "https://generativelanguage.googleapis.com/v1beta/models/",
 		"editable": true,
-		"placeholder": "AIzaSy... / AQ...."
+		"placeholder": "AIzaSy... / AQ....",
+		"key_link_text": "Get Gemini API key ↗",
+		"key_url": "https://aistudio.google.com/apikey"
 	},
 	3: {
 		"label": "DeepSeek",
 		"model": "deepseek-chat",
 		"endpoint": "https://api.deepseek.com/v1/chat/completions",
 		"editable": true,
-		"placeholder": "sk-..."
+		"placeholder": "sk-...",
+		"key_link_text": "Get DeepSeek API key ↗",
+		"key_url": "https://platform.deepseek.com/api_keys"
 	},
 	4: {
 		"label": "Ollama (Local)",
 		"model": "llama3:latest",
 		"endpoint": "http://localhost:11434/api/chat",
 		"editable": false,
-		"placeholder": "(Not needed for local Ollama)"
+		"placeholder": "(Not needed for local Ollama)",
+		"key_link_text": "Download Ollama ↗",
+		"key_url": "https://ollama.com/download"
 	},
 	5: {
 		"label": "Custom / Compatible",
 		"model": "",
 		"endpoint": "",
 		"editable": true,
-		"placeholder": "API Key"
+		"placeholder": "API Key",
+		"key_link_text": "",
+		"key_url": ""
 	}
 }
 
 var _dock: Control = null
 var _tween: Tween = null
+var _api_key_link: LinkButton = null
+var _api_key_url: String = ""
 
 
 func _init(dock: Control) -> void:
@@ -75,10 +90,79 @@ func setup_provider_options() -> void:
 func _setup_thinking_and_instructions_ui() -> void:
 	if not is_instance_valid(_dock.direct_ai_section):
 		return
+
+	var ai_sec: VBoxContainer = _dock.direct_ai_section
+	ai_sec.add_theme_constant_override("separation", 12)
+	var form_layout := ai_sec.get_parent() as VBoxContainer
+	if is_instance_valid(form_layout):
+		form_layout.add_theme_constant_override("separation", 12)
+
+	var conn_card := _make_section_card("CONNECTION")
+	var conn_box: VBoxContainer = conn_card["box"]
+	ai_sec.add_child(conn_card["panel"])
+
+	var behavior_card := _make_section_card("BEHAVIOR & PERSONA")
+	var behavior_box: VBoxContainer = behavior_card["box"]
+	ai_sec.add_child(behavior_card["panel"])
+
+	var prefs_card := _make_section_card("PREFERENCES")
+	var prefs_box: VBoxContainer = prefs_card["box"]
+	ai_sec.add_child(prefs_card["panel"])
+
+	# Move existing Connection controls into Connection Card
+	for node_name in ["ProviderLabel", "ProviderOption", "ModelLabel", "ModelInput"]:
+		var n := ai_sec.get_node_or_null(node_name)
+		if is_instance_valid(n):
+			n.reparent(conn_box)
+			_style_field_label(n)
+
+	# API Key row: label on left + dynamic "Get API key ↗" link on right
+	var key_header := HBoxContainer.new()
+	key_header.name = "ApiKeyHeader"
+	key_header.add_theme_constant_override("separation", 6)
+	conn_box.add_child(key_header)
+
+	var api_lbl := ai_sec.get_node_or_null("ApiKeyLabel")
+	if is_instance_valid(api_lbl):
+		api_lbl.reparent(key_header)
+		_style_field_label(api_lbl)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key_header.add_child(spacer)
+
+	_api_key_link = LinkButton.new()
+	_api_key_link.name = "GetApiKeyLink"
+	_api_key_link.text = "Get API key ↗"
+	_api_key_link.underline = LinkButton.UNDERLINE_MODE_ON_HOVER
+	_api_key_link.add_theme_font_size_override("font_size", 11)
+	_api_key_link.add_theme_color_override("font_color", Color(0.48, 0.80, 1.0, 0.95))
+	_api_key_link.add_theme_color_override("font_hover_color", Color(0.75, 0.92, 1.0, 1.0))
+	_api_key_link.pressed.connect(func():
+		if not _api_key_url.is_empty():
+			OS.shell_open(_api_key_url)
+	)
+	key_header.add_child(_api_key_link)
+
+	for node_name in ["ApiKeyInput", "EndpointLabel", "EndpointInput"]:
+		var n := ai_sec.get_node_or_null(node_name)
+		if is_instance_valid(n):
+			n.reparent(conn_box)
+			_style_field_label(n)
+
+	# Move Temperature into Behavior Card
+	for node_name in ["TempLabel", "TempSlider"]:
+		var n := ai_sec.get_node_or_null(node_name)
+		if is_instance_valid(n):
+			n.reparent(behavior_box)
+			_style_field_label(n)
+
 	var think_label := Label.new()
 	think_label.text = "Thinking / Reasoning Level:"
-	_dock.direct_ai_section.add_child(think_label)
-	
+	_style_field_label(think_label)
+	behavior_box.add_child(think_label)
+
 	_dock.thinking_level_option = OptionButton.new()
 	_dock.thinking_level_option.add_item("Default (Model Auto)", 0)
 	_dock.thinking_level_option.add_item("Off / Minimal", 1)
@@ -86,40 +170,84 @@ func _setup_thinking_and_instructions_ui() -> void:
 	_dock.thinking_level_option.add_item("Medium", 3)
 	_dock.thinking_level_option.add_item("High", 4)
 	_dock.thinking_level_option.tooltip_text = "Controls reasoning budget / effort on supported models (Gemini, OpenAI o-series/GPT-5, Claude, Ollama)"
-	_dock.direct_ai_section.add_child(_dock.thinking_level_option)
-	
+	behavior_box.add_child(_dock.thinking_level_option)
+
 	var label := Label.new()
 	label.text = "Custom Instructions / Project Persona:"
-	_dock.direct_ai_section.add_child(label)
-	
+	_style_field_label(label)
+	behavior_box.add_child(label)
+
 	_dock.custom_instructions_edit = TextEdit.new()
-	_dock.custom_instructions_edit.custom_minimum_size = Vector2(0, 68)
-	_dock.custom_instructions_edit.placeholder_text = "e.g. 2D platformer, use static typing (-> void), prefer composition, Godot 4 conventions..."
+	_dock.custom_instructions_edit.custom_minimum_size = Vector2(0, 76)
+	_dock.custom_instructions_edit.placeholder_text = "Optional project rules (strict typing & docs lookup are already enabled by default)..."
 	_dock.custom_instructions_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	_dock.direct_ai_section.add_child(_dock.custom_instructions_edit)
-	
-	_dock.show_tooltips_check = CheckBox.new()
-	_dock.show_tooltips_check.name = "ShowTooltipsCheck"
-	_dock.show_tooltips_check.text = "Show prompt keyboard shortcut tooltips"
-	_dock.show_tooltips_check.tooltip_text = "Show hover shortcut hints on the prompt box and input buttons"
-	_dock.show_tooltips_check.button_pressed = true
-	_dock.show_tooltips_check.toggled.connect(func(pressed: bool): _dock.set_input_tooltips_enabled(pressed))
-	_dock.direct_ai_section.add_child(_dock.show_tooltips_check)
-	
+	behavior_box.add_child(_dock.custom_instructions_edit)
+
+	_dock.enable_tools_check = CheckBox.new()
+	_dock.enable_tools_check.name = "EnableToolsCheck"
+	_dock.enable_tools_check.text = "Enable agent tool calling (24 editor tools)"
+	_dock.enable_tools_check.tooltip_text = "Allow In-Engine AI to inspect scenes/scripts/logs and propose UndoRedo edits (mutating tools prompt for confirmation)"
+	_dock.enable_tools_check.button_pressed = true
+	prefs_box.add_child(_dock.enable_tools_check)
+
 	_dock.show_timestamps_check = CheckBox.new()
 	_dock.show_timestamps_check.name = "ShowTimestampsCheck"
 	_dock.show_timestamps_check.text = "Show message timestamps"
 	_dock.show_timestamps_check.tooltip_text = "Show inline message timestamps (tap to toggle full date & time)"
 	_dock.show_timestamps_check.button_pressed = true
 	_dock.show_timestamps_check.toggled.connect(func(pressed: bool): _dock.set_timestamps_enabled(pressed))
-	_dock.direct_ai_section.add_child(_dock.show_timestamps_check)
-	
-	_dock.enable_tools_check = CheckBox.new()
-	_dock.enable_tools_check.name = "EnableToolsCheck"
-	_dock.enable_tools_check.text = "Enable agent tool calling (24 editor tools)"
-	_dock.enable_tools_check.tooltip_text = "Allow In-Engine AI to inspect scenes/scripts/logs and propose UndoRedo edits (mutating tools prompt for confirmation)"
-	_dock.enable_tools_check.button_pressed = true
-	_dock.direct_ai_section.add_child(_dock.enable_tools_check)
+	prefs_box.add_child(_dock.show_timestamps_check)
+
+	_dock.show_tooltips_check = CheckBox.new()
+	_dock.show_tooltips_check.name = "ShowTooltipsCheck"
+	_dock.show_tooltips_check.text = "Show prompt keyboard shortcut tooltips"
+	_dock.show_tooltips_check.tooltip_text = "Show hover shortcut hints on the prompt box and input buttons"
+	_dock.show_tooltips_check.button_pressed = true
+	_dock.show_tooltips_check.toggled.connect(func(pressed: bool): _dock.set_input_tooltips_enabled(pressed))
+	prefs_box.add_child(_dock.show_tooltips_check)
+
+
+func _make_section_card(title_text: String) -> Dictionary:
+	var colors := DockTheme.get_bubble_theme_colors(_dock)
+	var bg: Color = colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
+	var dark_1: Color = colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
+	var border: Color = colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
+
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg.lerp(dark_1, 0.42)
+	sb.border_color = Color(border.r, border.g, border.b, 0.50)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 12
+	panel.add_theme_stylebox_override("panel", sb)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 7)
+	panel.add_child(vbox)
+
+	var hdr := Label.new()
+	hdr.text = title_text
+	hdr.add_theme_font_size_override("font_size", 11)
+	hdr.add_theme_color_override("font_color", Color(0.55, 0.80, 0.98, 0.90))
+	vbox.add_child(hdr)
+
+	var sep := HSeparator.new()
+	sep.modulate = Color(1, 1, 1, 0.45)
+	vbox.add_child(sep)
+
+	return {"panel": panel, "box": vbox}
+
+
+func _style_field_label(node: Node) -> void:
+	if node is Label:
+		var lbl := node as Label
+		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90, 0.92))
 
 
 func on_provider_selected(index: int, update_defaults: bool = true) -> void:
@@ -129,6 +257,12 @@ func on_provider_selected(index: int, update_defaults: bool = true) -> void:
 		_dock.endpoint_input.text = cfg["endpoint"]
 	_dock.api_key_input.editable = cfg["editable"]
 	_dock.api_key_input.placeholder_text = cfg["placeholder"]
+	_api_key_url = str(cfg.get("key_url", ""))
+	if is_instance_valid(_api_key_link):
+		var link_txt := str(cfg.get("key_link_text", ""))
+		_api_key_link.visible = not _api_key_url.is_empty() and not link_txt.is_empty()
+		_api_key_link.text = link_txt
+		_api_key_link.tooltip_text = _api_key_url
 
 
 func load_settings() -> void:
