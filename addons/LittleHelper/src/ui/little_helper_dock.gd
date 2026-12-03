@@ -77,8 +77,11 @@ var _streaming_row: Control = null
 var _streaming_col: Control = null
 var _streaming_rtl: RichTextLabel = null
 var _streaming_dots: Control = null
+var _streaming_think: Dictionary = {}
 var _streaming_text: String = ""
+var _streaming_thinking: String = ""
 var _last_stream_render_msec: int = -1000
+var _last_think_render_msec: int = -1000
 const STREAM_RENDER_INTERVAL_MSEC := 65
 var _prompt_history: Array[String] = []
 var _prompt_history_idx: int = -1
@@ -134,6 +137,7 @@ func _ready() -> void:
 		add_child(_llm_client)
 		_llm_client.response_received.connect(_on_llm_response)
 		_llm_client.stream_chunk.connect(_on_llm_stream_chunk)
+		_llm_client.thinking_chunk.connect(_on_llm_thinking_chunk)
 		_llm_client.request_failed.connect(_on_llm_error)
 		_llm_client.status_changed.connect(_on_llm_status_changed)
 		_llm_client.usage_updated.connect(_on_llm_usage_updated)
@@ -543,6 +547,7 @@ func _show_greeting() -> void:
 func _on_send_pressed() -> void:
 	if _is_busy:
 		var partial_text := _streaming_text.strip_edges()
+		var partial_thinking := _streaming_thinking.strip_edges()
 		_clear_streaming_bubble()
 		var cancelled_prompt := _active_prompt_text
 		var cancelled_atts := _active_prompt_attachments.duplicate()
@@ -556,7 +561,9 @@ func _on_send_pressed() -> void:
 			set_idle()
 		if not partial_text.is_empty():
 			var cancelled_md := partial_text + "\n\n*[Cancelled]*"
-			_append_message("LittleHelper", cancelled_md, true, cancelled_prompt, cancelled_idx, partial_text, false, true, -1, cancelled_atts)
+			_append_message("LittleHelper", cancelled_md, true, cancelled_prompt, cancelled_idx, partial_text, false, true, -1, cancelled_atts, "", partial_thinking)
+		elif not partial_thinking.is_empty():
+			_append_message("LittleHelper", "*[Cancelled during thinking]*", true, cancelled_prompt, cancelled_idx, partial_thinking, false, true, -1, cancelled_atts, "", partial_thinking)
 		elif not cancelled_prompt.is_empty():
 			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.", false, false, -1, cancelled_atts)
 		return
@@ -664,23 +671,72 @@ func _clear_streaming_bubble() -> void:
 	_streaming_col = null
 	_streaming_rtl = null
 	_streaming_dots = null
+	_streaming_think = {}
 	_streaming_text = ""
+	_streaming_thinking = ""
 	_last_stream_render_msec = -1000
+	_last_think_render_msec = -1000
 
 
-func _show_thinking_bubble() -> void:
+func _ensure_streaming_row(show_dots: bool) -> bool:
 	if not is_instance_valid(message_list):
-		return
-	if is_instance_valid(_streaming_row):
-		return
-	var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked, true)
+		return false
+	if is_instance_valid(_streaming_row) and is_instance_valid(_streaming_rtl):
+		return false
+	var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked, show_dots)
 	_streaming_row = created["row"]
 	_streaming_col = created["col"]
 	_streaming_rtl = created["rtl"]
 	_streaming_dots = created["dots"]
+	_streaming_think = created.get("think", {})
 	_hide_starter_chips()
 	message_list.add_child(_streaming_row)
-	ChatBubbles.start_thinking_wave(_streaming_dots)
+	return true
+
+
+func _hide_thinking_dots_and_expand() -> void:
+	if is_instance_valid(_streaming_dots) and _streaming_dots.visible:
+		ChatBubbles.stop_thinking_wave(_streaming_dots)
+		_streaming_dots.visible = false
+	if is_instance_valid(_streaming_col) and _streaming_col.size_flags_horizontal != Control.SIZE_EXPAND_FILL:
+		_streaming_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_streaming_col.size_flags_stretch_ratio = 0.94
+
+
+func _show_thinking_bubble() -> void:
+	if is_instance_valid(_streaming_row):
+		return
+	if _ensure_streaming_row(true):
+		ChatBubbles.start_thinking_wave(_streaming_dots)
+		_scroll_to_bottom()
+
+
+func _on_llm_thinking_chunk(_delta_thinking: String, full_thinking: String) -> void:
+	_streaming_thinking = full_thinking
+	if not is_instance_valid(message_list):
+		return
+	var is_new := _ensure_streaming_row(false)
+	_hide_thinking_dots_and_expand()
+	var think_box = _streaming_think.get("container", null)
+	if is_instance_valid(think_box) and not think_box.visible:
+		think_box.visible = true
+		var toggle_btn = _streaming_think.get("toggle", null)
+		if not is_instance_valid(toggle_btn) or not bool(toggle_btn.get_meta("user_toggled", false)):
+			ChatBubbles.set_thinking_block_expanded(_streaming_think, _streaming_text.is_empty(), "Thinking..." if _streaming_text.is_empty() else "Thinking")
+		is_new = true
+	
+	var now_msec := Time.get_ticks_msec()
+	if not is_new and (now_msec - _last_think_render_msec) < STREAM_RENDER_INTERVAL_MSEC:
+		return
+	_render_streaming_thinking(now_msec)
+
+
+func _render_streaming_thinking(now_msec: int) -> void:
+	var think_rtl = _streaming_think.get("rtl", null)
+	if not is_instance_valid(think_rtl):
+		return
+	_last_think_render_msec = now_msec
+	think_rtl.text = _streaming_thinking.strip_edges().replace("[", "[lb]")
 	_scroll_to_bottom()
 
 
@@ -688,25 +744,20 @@ func _on_llm_stream_chunk(_delta_text: String, full_text: String) -> void:
 	_streaming_text = full_text
 	if not is_instance_valid(message_list):
 		return
-	var is_new := false
-	if not is_instance_valid(_streaming_row) or not is_instance_valid(_streaming_rtl):
-		var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked, false)
-		_streaming_row = created["row"]
-		_streaming_col = created["col"]
-		_streaming_rtl = created["rtl"]
-		_streaming_dots = created["dots"]
-		_hide_starter_chips()
-		message_list.add_child(_streaming_row)
-		is_new = true
-	
-	if is_instance_valid(_streaming_dots) and _streaming_dots.visible:
-		ChatBubbles.stop_thinking_wave(_streaming_dots)
-		_streaming_dots.visible = false
-		if is_instance_valid(_streaming_col):
-			_streaming_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_streaming_col.size_flags_stretch_ratio = 0.94
+	var is_new := _ensure_streaming_row(false)
+	_hide_thinking_dots_and_expand()
+	if is_instance_valid(_streaming_rtl) and not _streaming_rtl.visible:
 		_streaming_rtl.visible = true
 		is_new = true
+	
+	var think_box = _streaming_think.get("container", null)
+	if is_instance_valid(think_box) and think_box.visible:
+		_render_streaming_thinking(Time.get_ticks_msec())
+		var toggle_btn = _streaming_think.get("toggle", null)
+		if is_instance_valid(toggle_btn) and str(toggle_btn.get_meta("label_base", "")) == "Thinking...":
+			var t_panel = _streaming_think.get("panel", null)
+			var should_keep_open: bool = bool(toggle_btn.get_meta("user_toggled", false)) and is_instance_valid(t_panel) and bool(t_panel.visible)
+			ChatBubbles.set_thinking_block_expanded(_streaming_think, should_keep_open, "Thinking")
 	
 	var now_msec := Time.get_ticks_msec()
 	if not is_new and (now_msec - _last_stream_render_msec) < STREAM_RENDER_INTERVAL_MSEC:
@@ -725,6 +776,9 @@ func _render_streaming_text(now_msec: int) -> void:
 
 func _on_llm_response(text: String) -> void:
 	set_idle()
+	var final_thinking: String = str(_llm_client.get_last_thinking()) if (_llm_client and _llm_client.has_method("get_last_thinking")) else _streaming_thinking.strip_edges()
+	if final_thinking.is_empty():
+		final_thinking = _streaming_thinking.strip_edges()
 	_clear_streaming_bubble()
 	var prompt_used := _active_prompt_text
 	var atts_used := _active_prompt_attachments.duplicate()
@@ -732,12 +786,13 @@ func _on_llm_response(text: String) -> void:
 	_active_prompt_text = ""
 	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
-	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true, -1, atts_used)
+	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true, -1, atts_used, "", final_thinking)
 
 
 func _on_llm_error(error_msg: String) -> void:
 	set_error("Request error")
 	var partial_text := _streaming_text.strip_edges()
+	var partial_thinking := _streaming_thinking.strip_edges()
 	_clear_streaming_bubble()
 	var prompt_used := _active_prompt_text
 	var atts_used := _active_prompt_attachments.duplicate()
@@ -747,7 +802,9 @@ func _on_llm_error(error_msg: String) -> void:
 	_active_prompt_hist_idx = -1
 	if not partial_text.is_empty():
 		var err_md := partial_text + "\n\n> *Stream interrupted: %s*" % error_msg
-		_append_message("LittleHelper", err_md, true, prompt_used, hist_idx, partial_text, false, true, -1, atts_used)
+		_append_message("LittleHelper", err_md, true, prompt_used, hist_idx, partial_text, false, true, -1, atts_used, "", partial_thinking)
+	elif not partial_thinking.is_empty():
+		_append_message("LittleHelper", "> *Stream interrupted during thinking: %s*" % error_msg, true, prompt_used, hist_idx, partial_thinking, false, true, -1, atts_used, "", partial_thinking)
 	else:
 		_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used)
 	get_tree().create_timer(4.0).timeout.connect(func():
@@ -787,8 +844,11 @@ func _clear_message_list() -> void:
 	_streaming_col = null
 	_streaming_rtl = null
 	_streaming_dots = null
+	_streaming_think = {}
 	_streaming_text = ""
+	_streaming_thinking = ""
 	_last_stream_render_msec = -1000
+	_last_think_render_msec = -1000
 	if not is_instance_valid(message_list):
 		return
 	for child in message_list.get_children():
@@ -859,7 +919,7 @@ func _apply_scroll_to_bottom() -> void:
 		chat_scroll.scroll_vertical = int(ceilf(vbar.max_value))
 
 
-func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1, attachments: Array[String] = [], edit_text: String = "") -> void:
+func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1, attachments: Array[String] = [], edit_text: String = "", thinking: String = "") -> void:
 	var copy_text := raw_copy if not raw_copy.is_empty() else message
 	var resolved_ts := timestamp if timestamp >= 0 else (int(Time.get_unix_time_from_system()) if show_actions else 0)
 	var turn := {
@@ -874,6 +934,7 @@ func _append_message(sender: String, message: String, show_actions: bool = true,
 		"is_greeting": is_greeting,
 		"is_markdown": is_markdown,
 		"timestamp": resolved_ts,
+		"thinking": thinking.strip_edges(),
 	}
 	var turn_idx := _chat_turns.size()
 	_chat_turns.append(turn)
@@ -1507,7 +1568,7 @@ func _restore_chat_history() -> void:
 			last_user_hist_idx = i
 			_append_message(sender, content, true, "", i, content, false, false, ts)
 		else:
-			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true, ts)
+			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true, ts, [], "", str(m.get("thinking", "")))
 
 
 func _record_prompt_history(prompt_text: String) -> void:

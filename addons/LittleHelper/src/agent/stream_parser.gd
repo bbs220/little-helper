@@ -9,8 +9,11 @@ var _byte_buf: PackedByteArray = PackedByteArray()
 var _line_buf: String = ""
 var _current_event: String = ""
 var accumulated_text: String = ""
+var accumulated_thinking: String = ""
 var usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 var finished: bool = false
+var _in_think_tag: bool = false
+var _tag_carry: String = ""
 
 
 func _init(provider: int = 0, url: String = "") -> void:
@@ -50,111 +53,212 @@ static func parse_url(url: String) -> Dictionary:
 
 
 func feed_bytes(chunk: PackedByteArray) -> String:
+	return str(feed_bytes_split(chunk).get("text", ""))
+
+
+func feed_bytes_split(chunk: PackedByteArray) -> Dictionary:
 	if chunk.is_empty():
-		return ""
+		return {"text": "", "thinking": ""}
 	_byte_buf.append_array(chunk)
 	var safe_len := _utf8_complete_prefix_len(_byte_buf)
 	if safe_len <= 0:
-		return ""
+		return {"text": "", "thinking": ""}
 	var valid_bytes := _byte_buf.slice(0, safe_len)
 	_byte_buf = _byte_buf.slice(safe_len)
 	var text_piece := valid_bytes.get_string_from_utf8()
 	_line_buf += text_piece.replace("\r\n", "\n")
-	return _consume_complete_lines()
+	return _consume_complete_lines_split()
 
 
 func flush() -> String:
-	var delta := ""
+	return str(flush_split().get("text", ""))
+
+
+func flush_split() -> Dictionary:
+	var out_text := ""
+	var out_think := ""
 	if not _byte_buf.is_empty():
 		_line_buf += _byte_buf.get_string_from_utf8().replace("\r\n", "\n")
 		_byte_buf = PackedByteArray()
 	if not _line_buf.strip_edges().is_empty():
-		delta += _process_line(_line_buf)
+		var res := _process_line_split(_line_buf)
+		out_text += str(res.get("text", ""))
+		out_think += str(res.get("thinking", ""))
 		_line_buf = ""
-	return delta
+	if not _tag_carry.is_empty():
+		if _in_think_tag:
+			out_think += _tag_carry
+			accumulated_thinking += _tag_carry
+		else:
+			out_text += _tag_carry
+			accumulated_text += _tag_carry
+		_tag_carry = ""
+	return {"text": out_text, "thinking": out_think}
 
 
-func _consume_complete_lines() -> String:
-	var delta := ""
+static func split_think_tags(raw_text: String) -> Dictionary:
+	if raw_text.is_empty():
+		return {"text": "", "thinking": ""}
+	var parser := new(0, "")
+	var p1 := parser._split_inline_think_tags(raw_text)
+	var p2 := parser.flush_split()
+	var full_text := str(p1.get("text", "")) + str(p2.get("text", ""))
+	var full_think := str(p1.get("thinking", "")) + str(p2.get("thinking", ""))
+	return {"text": full_text.strip_edges(), "thinking": full_think.strip_edges()}
+
+
+func _consume_complete_lines_split() -> Dictionary:
+	var out_text := ""
+	var out_think := ""
 	while true:
 		var nl := _line_buf.find("\n")
 		if nl == -1:
 			break
 		var line := _line_buf.substr(0, nl)
 		_line_buf = _line_buf.substr(nl + 1)
-		delta += _process_line(line)
-	return delta
+		var res := _process_line_split(line)
+		out_text += str(res.get("text", ""))
+		out_think += str(res.get("thinking", ""))
+	return {"text": out_text, "thinking": out_think}
 
 
-func _process_line(raw_line: String) -> String:
+func _process_line_split(raw_line: String) -> Dictionary:
 	var line := raw_line.strip_edges()
 	if line.is_empty():
 		_current_event = ""
-		return ""
+		return {"text": "", "thinking": ""}
 	if _is_ndjson:
-		return _parse_json_chunk(line)
+		return _parse_json_chunk_split(line)
 	if line.begins_with(":"):
-		return ""
+		return {"text": "", "thinking": ""}
 	if line.begins_with("event:"):
 		_current_event = line.substr(6).strip_edges()
-		return ""
+		return {"text": "", "thinking": ""}
 	if line.begins_with("data:"):
 		var payload := line.substr(5).strip_edges()
 		if payload == "[DONE]":
 			finished = true
-			return ""
-		return _parse_json_chunk(payload)
-	return ""
+			return {"text": "", "thinking": ""}
+		return _parse_json_chunk_split(payload)
+	return {"text": "", "thinking": ""}
 
 
-func _parse_json_chunk(json_str: String) -> String:
+func _parse_json_chunk_split(json_str: String) -> Dictionary:
 	var json := JSON.new()
 	if json.parse(json_str) != OK:
-		return ""
+		return {"text": "", "thinking": ""}
 	var data = json.get_data()
 	if not data is Dictionary:
-		return ""
+		return {"text": "", "thinking": ""}
 	
-	var delta_text := ""
+	var parts := {"text": "", "thinking": ""}
 	match _provider:
 		0, 3, 5:
-			delta_text = _extract_openai_delta(data)
+			parts = _extract_openai_parts(data)
 			_extract_openai_usage(data)
 		1:
-			delta_text = _extract_anthropic_delta(data)
+			parts = _extract_anthropic_parts(data)
 			_extract_anthropic_usage(data)
 		2:
-			delta_text = _extract_gemini_delta(data)
+			parts = _extract_gemini_parts(data)
 			_extract_gemini_usage(data)
 		4:
 			if _is_ndjson:
-				delta_text = _extract_ollama_ndjson_delta(data)
+				parts = _extract_ollama_ndjson_parts(data)
 				_extract_ollama_ndjson_usage(data)
 			else:
-				delta_text = _extract_openai_delta(data)
+				parts = _extract_openai_parts(data)
 				_extract_openai_usage(data)
 	
+	var delta_text := str(parts.get("text", ""))
+	var delta_think := str(parts.get("thinking", ""))
 	if not delta_text.is_empty():
 		accumulated_text += delta_text
-	return delta_text
+	if not delta_think.is_empty():
+		accumulated_thinking += delta_think
+	return {"text": delta_text, "thinking": delta_think}
 
 
-func _extract_openai_delta(data: Dictionary) -> String:
+func _split_inline_think_tags(piece: String) -> Dictionary:
+	if piece.is_empty() and _tag_carry.is_empty():
+		return {"text": "", "thinking": ""}
+	var work := _tag_carry + piece
+	_tag_carry = ""
+	var out_text := ""
+	var out_think := ""
+	
+	while not work.is_empty():
+		if not _in_think_tag:
+			var open_idx := work.find("<think>")
+			if open_idx != -1:
+				out_text += work.substr(0, open_idx)
+				work = work.substr(open_idx + 7)
+				_in_think_tag = true
+			else:
+				var carry_len := _trailing_tag_prefix_len(work, "<think>")
+				if carry_len > 0:
+					out_text += work.substr(0, work.length() - carry_len)
+					_tag_carry = work.substr(work.length() - carry_len)
+				else:
+					out_text += work
+				work = ""
+		else:
+			var close_idx := work.find("</think>")
+			if close_idx != -1:
+				out_think += work.substr(0, close_idx)
+				work = work.substr(close_idx + 8)
+				_in_think_tag = false
+			else:
+				var carry_len := _trailing_tag_prefix_len(work, "</think>")
+				if carry_len > 0:
+					out_think += work.substr(0, work.length() - carry_len)
+					_tag_carry = work.substr(work.length() - carry_len)
+				else:
+					out_think += work
+				work = ""
+	return {"text": out_text, "thinking": out_think}
+
+
+static func _trailing_tag_prefix_len(s: String, tag: String) -> int:
+	var max_k := mini(s.length(), tag.length() - 1)
+	for k in range(max_k, 0, -1):
+		if s.ends_with(tag.substr(0, k)):
+			return k
+	return 0
+
+
+func _extract_openai_parts(data: Dictionary) -> Dictionary:
+	var out_text := ""
+	var out_think := ""
 	var choices = data.get("choices", [])
 	if choices is Array and not choices.is_empty():
 		var c0 = choices[0]
 		if c0 is Dictionary:
 			var delta = c0.get("delta", {})
 			if delta is Dictionary:
+				var rc = delta.get("reasoning_content", null)
+				if rc is String:
+					out_think += rc
+				elif delta.get("reasoning", null) is String:
+					out_think += str(delta["reasoning"])
 				var content = delta.get("content", null)
 				if content is String:
-					return content
+					var split := _split_inline_think_tags(content)
+					out_text += str(split["text"])
+					out_think += str(split["thinking"])
 			var msg = c0.get("message", {})
 			if msg is Dictionary:
+				var m_rc = msg.get("reasoning_content", null)
+				if m_rc is String:
+					out_think += m_rc
+				elif msg.get("reasoning", null) is String:
+					out_think += str(msg["reasoning"])
 				var m_content = msg.get("content", null)
 				if m_content is String:
-					return m_content
-	return ""
+					var m_split := _split_inline_think_tags(m_content)
+					out_text += str(m_split["text"])
+					out_think += str(m_split["thinking"])
+	return {"text": out_text, "thinking": out_think}
 
 
 func _extract_openai_usage(data: Dictionary) -> void:
@@ -166,15 +270,23 @@ func _extract_openai_usage(data: Dictionary) -> void:
 		usage = {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t if t > 0 else p + c}
 
 
-func _extract_anthropic_delta(data: Dictionary) -> String:
+func _extract_anthropic_parts(data: Dictionary) -> Dictionary:
 	var ev_type: String = str(data.get("type", _current_event))
 	if ev_type == "content_block_delta":
 		var delta = data.get("delta", {})
-		if delta is Dictionary and delta.get("type") == "text_delta":
-			return str(delta.get("text", ""))
+		if delta is Dictionary:
+			var d_type := str(delta.get("type", ""))
+			if d_type == "text_delta":
+				return {"text": str(delta.get("text", "")), "thinking": ""}
+			elif d_type == "thinking_delta":
+				return {"text": "", "thinking": str(delta.get("thinking", ""))}
+	elif ev_type == "content_block_start":
+		var blk = data.get("content_block", {})
+		if blk is Dictionary and str(blk.get("type", "")) == "thinking":
+			return {"text": "", "thinking": str(blk.get("thinking", ""))}
 	elif ev_type == "message_stop":
 		finished = true
-	return ""
+	return {"text": "", "thinking": ""}
 
 
 func _extract_anthropic_usage(data: Dictionary) -> void:
@@ -191,19 +303,22 @@ func _extract_anthropic_usage(data: Dictionary) -> void:
 	usage["total_tokens"] = int(usage["prompt_tokens"]) + int(usage["completion_tokens"])
 
 
-func _extract_gemini_delta(data: Dictionary) -> String:
+func _extract_gemini_parts(data: Dictionary) -> Dictionary:
+	var out_text := ""
+	var out_think := ""
 	var candidates = data.get("candidates", [])
 	if candidates is Array and not candidates.is_empty():
 		var c0 = candidates[0]
 		if c0 is Dictionary:
 			var content = c0.get("content", {})
 			if content is Dictionary and content.get("parts") is Array:
-				var out := ""
 				for p in content["parts"]:
-					if p is Dictionary and p.has("text") and not bool(p.get("thought", false)):
-						out += str(p["text"])
-				return out
-	return ""
+					if p is Dictionary and p.has("text"):
+						if bool(p.get("thought", false)):
+							out_think += str(p["text"])
+						else:
+							out_text += str(p["text"])
+	return {"text": out_text, "thinking": out_think}
 
 
 func _extract_gemini_usage(data: Dictionary) -> void:
@@ -215,15 +330,26 @@ func _extract_gemini_usage(data: Dictionary) -> void:
 		usage = {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t if t > 0 else p + c}
 
 
-func _extract_ollama_ndjson_delta(data: Dictionary) -> String:
+func _extract_ollama_ndjson_parts(data: Dictionary) -> Dictionary:
 	if bool(data.get("done", false)):
 		finished = true
+	var out_text := ""
+	var out_think := ""
 	var msg = data.get("message", null)
-	if msg is Dictionary and msg.has("content"):
-		return str(msg["content"])
-	if data.has("response"):
-		return str(data["response"])
-	return ""
+	if msg is Dictionary:
+		if msg.has("thinking") and msg["thinking"] is String:
+			out_think += str(msg["thinking"])
+		if msg.has("content") and msg["content"] is String:
+			var split := _split_inline_think_tags(str(msg["content"]))
+			out_text += str(split["text"])
+			out_think += str(split["thinking"])
+	elif data.has("thinking") and data["thinking"] is String:
+		out_think += str(data["thinking"])
+	if msg == null and data.has("response"):
+		var r_split := _split_inline_think_tags(str(data["response"]))
+		out_text += str(r_split["text"])
+		out_think += str(r_split["thinking"])
+	return {"text": out_text, "thinking": out_think}
 
 
 func _extract_ollama_ndjson_usage(data: Dictionary) -> void:

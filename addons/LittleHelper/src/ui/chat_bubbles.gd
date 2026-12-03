@@ -174,13 +174,102 @@ static func create_streaming_ai_row(theme_colors: Dictionary, meta_cb: Callable,
 	dots_row.visible = show_thinking
 	vbox.add_child(dots_row)
 	
+	var think_ui := create_thinking_block("", theme_colors, false)
+	var think_box: Control = think_ui["container"]
+	think_box.visible = false
+	vbox.add_child(think_box)
+	
 	var rtl := _make_body_rtl("", meta_cb)
 	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rtl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rtl.add_theme_constant_override("line_separation", 2)
 	rtl.visible = not show_thinking
 	vbox.add_child(rtl)
-	return {"row": row, "col": col, "rtl": rtl, "dots": dots_row}
+	return {"row": row, "col": col, "rtl": rtl, "dots": dots_row, "think": think_ui}
+
+
+static func create_thinking_block(thinking_text: String, theme_colors: Dictionary, expanded: bool = false) -> Dictionary:
+	var box := VBoxContainer.new()
+	box.name = "ThinkingBlock"
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 3)
+	
+	var border: Color = theme_colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
+	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
+	var dark_2: Color = theme_colors.get("dark_2", Color(0.11, 0.13, 0.16, 1.0))
+	
+	var toggle_btn := Button.new()
+	toggle_btn.name = "ThinkingToggle"
+	toggle_btn.flat = true
+	toggle_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	toggle_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	toggle_btn.add_theme_font_size_override("font_size", 11)
+	toggle_btn.add_theme_color_override("font_color", Color(0.60, 0.72, 0.86, 0.85))
+	toggle_btn.add_theme_color_override("font_hover_color", Color(0.80, 0.90, 1.0, 0.98))
+	toggle_btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	var pad := StyleBoxEmpty.new()
+	pad.content_margin_left = 2
+	pad.content_margin_right = 6
+	pad.content_margin_top = 1
+	pad.content_margin_bottom = 1
+	toggle_btn.add_theme_stylebox_override("normal", pad)
+	toggle_btn.add_theme_stylebox_override("hover", pad)
+	toggle_btn.add_theme_stylebox_override("pressed", pad)
+	toggle_btn.add_theme_stylebox_override("focus", pad)
+	toggle_btn.set_meta("label_base", "Thinking")
+	toggle_btn.set_meta("user_toggled", false)
+	box.add_child(toggle_btn)
+	
+	var panel := PanelContainer.new()
+	panel.name = "ThinkingPanel"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg.lerp(dark_2, 0.52)
+	sb.border_color = Color(border.r, border.g, border.b, 0.55)
+	sb.border_width_left = 2
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	panel.add_theme_stylebox_override("panel", sb)
+	box.add_child(panel)
+	
+	var rtl := RichTextLabel.new()
+	rtl.name = "ThinkingRTL"
+	rtl.bbcode_enabled = true
+	rtl.fit_content = true
+	rtl.scroll_active = false
+	rtl.selection_enabled = true
+	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rtl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rtl.add_theme_font_size_override("normal_font_size", 12)
+	rtl.add_theme_color_override("default_color", Color(0.72, 0.78, 0.86, 0.88))
+	rtl.add_theme_constant_override("line_separation", 2)
+	rtl.text = thinking_text.strip_edges().replace("[", "[lb]")
+	panel.add_child(rtl)
+	
+	var ui := {"container": box, "toggle": toggle_btn, "panel": panel, "rtl": rtl}
+	set_thinking_block_expanded(ui, expanded)
+	toggle_btn.pressed.connect(func():
+		toggle_btn.set_meta("user_toggled", true)
+		var next_open := not panel.visible
+		set_thinking_block_expanded(ui, next_open)
+	)
+	return ui
+
+
+static func set_thinking_block_expanded(think_ui: Dictionary, expanded: bool, title_override: String = "") -> void:
+	var panel = think_ui.get("panel", null)
+	var toggle_btn = think_ui.get("toggle", null)
+	if is_instance_valid(panel):
+		panel.visible = expanded
+	if is_instance_valid(toggle_btn):
+		var base := str(toggle_btn.get_meta("label_base", "Thinking"))
+		if not title_override.is_empty():
+			base = title_override
+			toggle_btn.set_meta("label_base", base)
+		toggle_btn.text = "%s %s" % ["▾" if expanded else "▸", base]
 
 
 static func _create_thinking_dots_row(theme_colors: Dictionary) -> HBoxContainer:
@@ -300,6 +389,11 @@ static func _create_ai_row(
 	var row: HBoxContainer = shell["row"]
 	var col: VBoxContainer = shell["col"]
 	var vbox: VBoxContainer = shell["vbox"]
+	
+	var thinking_text := str(turn.get("thinking", "")).strip_edges()
+	if not thinking_text.is_empty():
+		var think_ui := create_thinking_block(thinking_text, theme_colors, false)
+		vbox.add_child(think_ui["container"])
 	
 	if not segments.is_empty():
 		for seg in segments:

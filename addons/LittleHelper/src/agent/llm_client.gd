@@ -4,6 +4,7 @@ extends Node
 
 signal response_received(text: String)
 signal stream_chunk(delta_text: String, full_text: String)
+signal thinking_chunk(delta_thinking: String, full_thinking: String)
 signal request_failed(error_message: String)
 signal status_changed(is_busy: bool, message: String)
 signal usage_updated(last_usage: Dictionary, session_usage: Dictionary)
@@ -33,6 +34,7 @@ var _current_provider: int = 0
 var _cancelled: bool = false
 var _last_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 var _session_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
+var _last_thinking: String = ""
 
 func _init() -> void:
 	name = "LittleHelperLLMClient"
@@ -65,11 +67,15 @@ func load_history() -> Array[Dictionary]:
 		_history.clear()
 		for item in json.get_data():
 			if item is Dictionary and item.has("role") and item.has("content"):
-				_history.append({
+				var entry := {
 					"role": str(item["role"]),
 					"content": str(item["content"]),
 					"timestamp": int(item.get("timestamp", 0)),
-				})
+				}
+				var saved_think := str(item.get("thinking", "")).strip_edges()
+				if not saved_think.is_empty():
+					entry["thinking"] = saved_think
+				_history.append(entry)
 	return _history
 
 
@@ -82,6 +88,7 @@ func save_history() -> void:
 
 func clear_history() -> void:
 	_history.clear()
+	_last_thinking = ""
 	if FileAccess.file_exists(HISTORY_FILE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(HISTORY_FILE_PATH))
 
@@ -132,6 +139,7 @@ func send_chat(user_prompt: String) -> void:
 		return
 	
 	_cancelled = false
+	_last_thinking = ""
 	status_changed.emit(true, "Thinking...")
 	
 	# Append to history
@@ -404,7 +412,11 @@ func _process_stream_chunk(chunk: PackedByteArray) -> void:
 		_stream_raw_bytes.append_array(chunk)
 		return
 	if _stream_parser:
-		var delta_text: String = _stream_parser.feed_bytes(chunk)
+		var parts: Dictionary = _stream_parser.feed_bytes_split(chunk)
+		var delta_think := str(parts.get("thinking", ""))
+		if not delta_think.is_empty():
+			thinking_chunk.emit(delta_think, _stream_parser.accumulated_thinking)
+		var delta_text := str(parts.get("text", ""))
 		if not delta_text.is_empty():
 			stream_chunk.emit(delta_text, _stream_parser.accumulated_text)
 
@@ -430,14 +442,21 @@ func _finish_stream() -> void:
 		return
 	
 	if parser:
-		var tail: String = parser.flush()
-		if not tail.is_empty():
-			stream_chunk.emit(tail, parser.accumulated_text)
-		var reply_text: String = parser.accumulated_text
-		if reply_text.is_empty():
+		var tail: Dictionary = parser.flush_split()
+		var tail_think := str(tail.get("thinking", ""))
+		if not tail_think.is_empty():
+			thinking_chunk.emit(tail_think, parser.accumulated_thinking)
+		var tail_text := str(tail.get("text", ""))
+		if not tail_text.is_empty():
+			stream_chunk.emit(tail_text, parser.accumulated_text)
+		var reply_text: String = parser.accumulated_text.strip_edges()
+		var thinking_text: String = parser.accumulated_thinking.strip_edges()
+		if reply_text.is_empty() and thinking_text.is_empty():
 			request_failed.emit("Received empty response from LLM.")
 			return
-		_finalize_success(reply_text, parser.usage)
+		if reply_text.is_empty():
+			reply_text = "*(Model stopped during reasoning before outputting a final answer.)*"
+		_finalize_success(reply_text, parser.usage, thinking_text)
 	else:
 		request_failed.emit("Stream parser was not initialized.")
 
@@ -474,21 +493,29 @@ func _parse_and_finalize_json(body_text: String) -> void:
 		request_failed.emit("Unexpected response format from API.")
 		return
 	
-	var reply_text := _extract_reply_text(data, _current_provider)
-	if reply_text.is_empty():
+	var parts := _extract_reply_parts(data, _current_provider)
+	var reply_text := str(parts.get("text", "")).strip_edges()
+	var thinking_text := str(parts.get("thinking", "")).strip_edges()
+	if reply_text.is_empty() and thinking_text.is_empty():
 		request_failed.emit("Received empty response from LLM.")
 		return
+	if reply_text.is_empty():
+		reply_text = "*(Model stopped during reasoning before outputting a final answer.)*"
 	
 	var turn_usage := _extract_usage(data, _current_provider)
-	_finalize_success(reply_text, turn_usage)
+	_finalize_success(reply_text, turn_usage, thinking_text)
 
 
-func _finalize_success(reply_text: String, turn_usage: Dictionary) -> void:
-	_history.append({
+func _finalize_success(reply_text: String, turn_usage: Dictionary, thinking_text: String = "") -> void:
+	_last_thinking = thinking_text.strip_edges()
+	var hist_entry := {
 		"role": "assistant",
 		"content": reply_text,
 		"timestamp": int(Time.get_unix_time_from_system()),
-	})
+	}
+	if not _last_thinking.is_empty():
+		hist_entry["thinking"] = _last_thinking
+	_history.append(hist_entry)
 	save_history()
 	
 	_last_usage = turn_usage.duplicate()
@@ -502,43 +529,73 @@ func _finalize_success(reply_text: String, turn_usage: Dictionary) -> void:
 
 
 func _extract_reply_text(data: Dictionary, provider: int) -> String:
+	return str(_extract_reply_parts(data, provider).get("text", ""))
+
+
+func _extract_reply_parts(data: Dictionary, provider: int) -> Dictionary:
+	var out_text := ""
+	var out_think := ""
 	match provider:
 		0, 3, 5: # OpenAI, DeepSeek, Custom
 			if data.has("choices") and data["choices"] is Array and not data["choices"].is_empty():
 				var choice = data["choices"][0]
-				if choice is Dictionary and choice.has("message"):
-					return choice["message"].get("content", "")
+				if choice is Dictionary and choice.has("message") and choice["message"] is Dictionary:
+					var msg: Dictionary = choice["message"]
+					out_think = str(msg.get("reasoning_content", msg.get("reasoning", "")))
+					var split := StreamParser.split_think_tags(str(msg.get("content", "")))
+					out_text = str(split["text"])
+					if not str(split["thinking"]).is_empty():
+						out_think = (out_think + "\n" + str(split["thinking"])).strip_edges() if not out_think.is_empty() else str(split["thinking"])
+					return {"text": out_text, "thinking": out_think}
 		1: # Anthropic
 			if data.has("content") and data["content"] is Array:
 				for block in data["content"]:
-					if block is Dictionary and block.get("type") == "text":
-						return block.get("text", "")
+					if block is Dictionary:
+						var b_type := str(block.get("type", ""))
+						if b_type == "thinking":
+							out_think += str(block.get("thinking", ""))
+						elif b_type == "text":
+							out_text += str(block.get("text", ""))
+				return {"text": out_text, "thinking": out_think}
 		2: # Gemini
 			if data.has("candidates") and data["candidates"] is Array and not data["candidates"].is_empty():
 				var candidate = data["candidates"][0]
 				if candidate is Dictionary and candidate.has("content"):
 					var c_content = candidate["content"]
 					if c_content is Dictionary and c_content.has("parts") and c_content["parts"] is Array:
-						var parts: Array = c_content["parts"]
-						var text_accum := ""
-						for p in parts:
+						for p in c_content["parts"]:
 							if p is Dictionary and p.has("text"):
-								text_accum += p["text"]
-						return text_accum
+								if bool(p.get("thought", false)):
+									out_think += str(p["text"])
+								else:
+									out_text += str(p["text"])
+						return {"text": out_text, "thinking": out_think}
 		4: # Ollama
 			if data.has("message") and data["message"] is Dictionary:
-				return data["message"].get("content", "")
+				var msg: Dictionary = data["message"]
+				out_think = str(msg.get("thinking", ""))
+				var split := StreamParser.split_think_tags(str(msg.get("content", "")))
+				out_text = str(split["text"])
+				if not str(split["thinking"]).is_empty():
+					out_think = (out_think + "\n" + str(split["thinking"])).strip_edges() if not out_think.is_empty() else str(split["thinking"])
+				return {"text": out_text, "thinking": out_think}
 			elif data.has("choices") and data["choices"] is Array and not data["choices"].is_empty():
 				var choice = data["choices"][0]
-				if choice is Dictionary and choice.has("message"):
-					return choice["message"].get("content", "")
+				if choice is Dictionary and choice.has("message") and choice["message"] is Dictionary:
+					var cmsg: Dictionary = choice["message"]
+					out_think = str(cmsg.get("reasoning_content", cmsg.get("reasoning", "")))
+					var csplit := StreamParser.split_think_tags(str(cmsg.get("content", "")))
+					out_text = str(csplit["text"])
+					if not str(csplit["thinking"]).is_empty():
+						out_think = (out_think + "\n" + str(csplit["thinking"])).strip_edges() if not out_think.is_empty() else str(csplit["thinking"])
+					return {"text": out_text, "thinking": out_think}
 	
 	# Generic fallback lookup
 	if data.has("text"):
-		return str(data["text"])
+		return StreamParser.split_think_tags(str(data["text"]))
 	if data.has("response"):
-		return str(data["response"])
-	return ""
+		return StreamParser.split_think_tags(str(data["response"]))
+	return {"text": "", "thinking": ""}
 
 
 func _extract_error_detail(body_text: String) -> String:
@@ -627,7 +684,7 @@ func _apply_thinking_config(body_dict: Dictionary, provider: int, model: String,
 					2: level_str = "low"
 					3: level_str = "medium"
 					4: level_str = "high"
-				gen_cfg["thinkingConfig"] = {"thinkingLevel": level_str}
+				gen_cfg["thinkingConfig"] = {"thinkingLevel": level_str, "includeThoughts": thinking_level >= 2}
 			else:
 				var budget := 0
 				match thinking_level:
@@ -635,7 +692,10 @@ func _apply_thinking_config(body_dict: Dictionary, provider: int, model: String,
 					2: budget = 1024
 					3: budget = 4096
 					4: budget = 8192
-				gen_cfg["thinkingConfig"] = {"thinkingBudget": budget}
+				var tc := {"thinkingBudget": budget}
+				if thinking_level >= 2:
+					tc["includeThoughts"] = true
+				gen_cfg["thinkingConfig"] = tc
 		4: # Ollama native /api/chat
 			if url.ends_with("/api/chat"):
 				body_dict["think"] = (thinking_level >= 2)
@@ -663,6 +723,10 @@ func _load_settings() -> Dictionary:
 		"thinking_level": 0,
 		"custom_instructions": ""
 	}
+
+
+func get_last_thinking() -> String:
+	return _last_thinking
 
 
 func get_last_usage() -> Dictionary:
