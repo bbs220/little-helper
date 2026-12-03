@@ -5,6 +5,9 @@ extends Node
 signal response_received(text: String)
 signal stream_chunk(delta_text: String, full_text: String)
 signal thinking_chunk(delta_thinking: String, full_thinking: String)
+signal tool_call_started(call_id: String, tool_name: String, summary: String, iteration: int)
+signal tool_call_finished(call_id: String, tool_name: String, summary: String, result: Dictionary, status: String)
+signal tool_confirmation_requested(call_id: String, tool_name: String, args: Dictionary, summary: String, is_high_risk: bool)
 signal request_failed(error_message: String)
 signal status_changed(is_busy: bool, message: String)
 signal usage_updated(last_usage: Dictionary, session_usage: Dictionary)
@@ -12,7 +15,10 @@ signal usage_updated(last_usage: Dictionary, session_usage: Dictionary)
 const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
 const HISTORY_FILE_PATH := "user://little_helper_chat_history.json"
 const StreamParser = preload("res://addons/LittleHelper/src/agent/stream_parser.gd")
+const ToolAgent = preload("res://addons/LittleHelper/src/agent/tool_agent.gd")
+const ToolRegistry = preload("res://addons/LittleHelper/src/core/tool_registry.gd")
 const STREAM_IDLE_TIMEOUT_SEC := 60.0
+const MAX_TOOL_ITERATIONS := 8
 
 var _http_request: HTTPRequest = null
 var _http_client: HTTPClient = null
@@ -35,6 +41,23 @@ var _cancelled: bool = false
 var _last_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 var _session_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
 var _last_thinking: String = ""
+var _last_tool_summaries: Array[String] = []
+var _agent_active: bool = false
+var _agent_settings: Dictionary = {}
+var _agent_sys_prompt: String = ""
+var _agent_steps: Array[Dictionary] = []
+var _agent_iteration: int = 0
+var _agent_tools_enabled: bool = true
+var _agent_auto_approve: bool = false
+var _default_auto_approve: bool = false
+var _agent_accumulated_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+var _agent_accumulated_thinking: String = ""
+var _agent_tool_summaries: Array[String] = []
+var _pending_step_assistant_text: String = ""
+var _pending_step_assistant_thinking: String = ""
+var _pending_tool_queue: Array[Dictionary] = []
+var _pending_tool_results: Array[Dictionary] = []
+var _awaiting_confirmation: bool = false
 
 func _init() -> void:
 	name = "LittleHelperLLMClient"
@@ -75,6 +98,8 @@ func load_history() -> Array[Dictionary]:
 				var saved_think := str(item.get("thinking", "")).strip_edges()
 				if not saved_think.is_empty():
 					entry["thinking"] = saved_think
+				if item.get("tool_summaries", null) is Array:
+					entry["tool_summaries"] = item["tool_summaries"]
 				_history.append(entry)
 	return _history
 
@@ -89,6 +114,7 @@ func save_history() -> void:
 func clear_history() -> void:
 	_history.clear()
 	_last_thinking = ""
+	_last_tool_summaries.clear()
 	if FileAccess.file_exists(HISTORY_FILE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(HISTORY_FILE_PATH))
 
@@ -140,6 +166,12 @@ func send_chat(user_prompt: String) -> void:
 	
 	_cancelled = false
 	_last_thinking = ""
+	_last_tool_summaries.clear()
+	_reset_agent_state()
+	_agent_active = true
+	_agent_settings = settings.duplicate(true)
+	_agent_tools_enabled = bool(settings.get("enable_tools", true))
+	_agent_auto_approve = _default_auto_approve
 	status_changed.emit(true, "Thinking...")
 	
 	# Append to history
@@ -153,7 +185,20 @@ func send_chat(user_prompt: String) -> void:
 		_history = _history.slice(_history.size() - 10)
 	save_history()
 	
-	var sys_prompt := _build_system_prompt()
+	_agent_sys_prompt = _build_system_prompt(_agent_tools_enabled)
+	_dispatch_agent_iteration()
+
+
+func _dispatch_agent_iteration() -> void:
+	if not _agent_active or _cancelled:
+		return
+	var provider: int = int(_agent_settings.get("provider", 0))
+	var model: String = str(_agent_settings.get("model", "gpt-4o"))
+	var api_key: String = str(_agent_settings.get("api_key", "")).strip_edges()
+	var endpoint: String = str(_agent_settings.get("endpoint", "")).strip_edges()
+	var temperature: float = float(_agent_settings.get("temperature", 0.7))
+	var thinking_level: int = int(_agent_settings.get("thinking_level", 0))
+	
 	var headers: PackedStringArray = []
 	var body_dict: Dictionary = {}
 	var url: String = endpoint
@@ -163,33 +208,33 @@ func send_chat(user_prompt: String) -> void:
 			headers.append("Content-Type: application/json")
 			if not api_key.is_empty():
 				headers.append("Authorization: Bearer " + api_key)
+			if url.is_empty():
+				url = "https://api.openai.com/v1/chat/completions" if provider == 0 else "https://api.deepseek.com/v1/chat/completions"
 			
 			body_dict = {
 				"model": model,
-				"messages": _build_api_messages(sys_prompt),
+				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
 				"temperature": temperature,
 				"stream": true
 			}
 			if provider == 0 or provider == 3:
 				body_dict["stream_options"] = {"include_usage": true}
-			if url.is_empty():
-				url = "https://api.openai.com/v1/chat/completions" if provider == 0 else "https://api.deepseek.com/v1/chat/completions"
 		
 		1: # Anthropic (Claude)
 			headers.append("Content-Type: application/json")
 			headers.append("x-api-key: " + api_key)
 			headers.append("anthropic-version: 2023-06-01")
+			if url.is_empty():
+				url = "https://api.anthropic.com/v1/messages"
 			
 			body_dict = {
 				"model": model,
-				"system": sys_prompt,
-				"messages": _build_api_messages(),
+				"system": _agent_sys_prompt,
+				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
 				"max_tokens": 2048,
 				"temperature": temperature,
 				"stream": true
 			}
-			if url.is_empty():
-				url = "https://api.anthropic.com/v1/messages"
 		
 		2: # Google Gemini
 			headers.append("Content-Type: application/json")
@@ -206,19 +251,11 @@ func send_chat(user_prompt: String) -> void:
 				if not url.contains("key="):
 					url += ("&key=" if url.contains("?") else "?key=") + api_key
 			
-			var contents := []
-			for m in _history:
-				var g_role := "model" if m["role"] == "assistant" else "user"
-				contents.append({
-					"role": g_role,
-					"parts": [{"text": m["content"]}]
-				})
-			
 			body_dict = {
 				"systemInstruction": {
-					"parts": [{"text": sys_prompt}]
+					"parts": [{"text": _agent_sys_prompt}]
 				},
-				"contents": contents,
+				"contents": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
 				"generationConfig": {
 					"temperature": temperature
 				}
@@ -229,22 +266,25 @@ func send_chat(user_prompt: String) -> void:
 			if url.is_empty():
 				url = "http://localhost:11434/api/chat"
 			
-			# If using native Ollama /api/chat endpoint
 			if url.ends_with("/api/chat"):
 				body_dict = {
 					"model": model,
-					"messages": _build_api_messages(sys_prompt),
+					"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
 					"stream": true,
 					"options": {"temperature": temperature}
 				}
 			else:
-				# Ollama OpenAI-compatible endpoint (/v1/chat/completions)
 				body_dict = {
 					"model": model,
-					"messages": _build_api_messages(sys_prompt),
+					"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
 					"temperature": temperature,
 					"stream": true
 				}
+	
+	if _agent_tools_enabled:
+		body_dict["tools"] = ToolAgent.build_tools_payload(provider, ToolRegistry.get_tool_definitions())
+		if provider in [0, 3, 5]:
+			body_dict["tool_choice"] = "auto"
 	
 	_apply_thinking_config(body_dict, provider, model, thinking_level, url)
 	
@@ -254,11 +294,42 @@ func send_chat(user_prompt: String) -> void:
 
 func cancel_request() -> void:
 	_cancelled = true
+	_reset_agent_state()
 	if _is_streaming:
 		_cleanup_stream()
 	if is_instance_valid(_http_request):
 		_http_request.cancel_request()
 	status_changed.emit(false, "")
+
+
+func set_auto_approve_tools(enabled: bool) -> void:
+	_default_auto_approve = enabled
+	_agent_auto_approve = enabled
+
+
+func resolve_tool_confirmation(approved: bool, allow_all_in_turn: bool = false) -> void:
+	if not _awaiting_confirmation or _pending_tool_queue.is_empty():
+		return
+	_awaiting_confirmation = false
+	if approved and allow_all_in_turn:
+		_agent_auto_approve = true
+	var tc: Dictionary = _pending_tool_queue.pop_front()
+	_execute_and_record_tool(tc, approved)
+	_process_next_tool_in_queue()
+
+
+func _reset_agent_state() -> void:
+	_agent_active = false
+	_agent_steps.clear()
+	_agent_iteration = 0
+	_agent_accumulated_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+	_agent_accumulated_thinking = ""
+	_agent_tool_summaries.clear()
+	_pending_step_assistant_text = ""
+	_pending_step_assistant_thinking = ""
+	_pending_tool_queue.clear()
+	_pending_tool_results.clear()
+	_awaiting_confirmation = false
 
 
 func _start_stream_request(url: String, headers: PackedStringArray, json_body: String) -> void:
@@ -320,6 +391,7 @@ func _cleanup_stream() -> void:
 
 func _fail_stream(error_msg: String) -> void:
 	_cleanup_stream()
+	_reset_agent_state()
 	if _cancelled:
 		_cancelled = false
 		return
@@ -428,13 +500,22 @@ func _finish_stream() -> void:
 	var parser = _stream_parser
 	_cleanup_stream()
 	if _cancelled:
+		_reset_agent_state()
 		_cancelled = false
 		return
 	
-	status_changed.emit(false, "")
 	if status_code < 200 or status_code >= 300:
 		var err_body := raw_bytes.get_string_from_utf8()
-		request_failed.emit("API Error %d: %s" % [status_code, _extract_error_detail(err_body)])
+		var detail := _extract_error_detail(err_body)
+		var lower_detail := detail.to_lower()
+		if status_code == 400 and _agent_active and _agent_tools_enabled and _agent_steps.is_empty() and (lower_detail.contains("tool") or lower_detail.contains("function")):
+			_agent_tools_enabled = false
+			_agent_sys_prompt = _build_system_prompt(false)
+			_dispatch_agent_iteration()
+			return
+		_reset_agent_state()
+		status_changed.emit(false, "")
+		request_failed.emit("API Error %d: %s" % [status_code, detail])
 		return
 	
 	if is_raw:
@@ -451,29 +532,30 @@ func _finish_stream() -> void:
 			stream_chunk.emit(tail_text, parser.accumulated_text)
 		var reply_text: String = parser.accumulated_text.strip_edges()
 		var thinking_text: String = parser.accumulated_thinking.strip_edges()
-		if reply_text.is_empty() and thinking_text.is_empty():
-			request_failed.emit("Received empty response from LLM.")
-			return
-		if reply_text.is_empty():
-			reply_text = "*(Model stopped during reasoning before outputting a final answer.)*"
-		_finalize_success(reply_text, parser.usage, thinking_text)
+		var tool_calls: Array[Dictionary] = parser.get_tool_calls()
+		_handle_parsed_hop(reply_text, thinking_text, parser.usage, tool_calls)
 	else:
+		_reset_agent_state()
+		status_changed.emit(false, "")
 		request_failed.emit("Stream parser was not initialized.")
 
 
 func _on_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	status_changed.emit(false, "")
 	if _cancelled:
+		_reset_agent_state()
 		_cancelled = false
 		return
 	
 	if result != HTTPRequest.RESULT_SUCCESS:
+		_reset_agent_state()
 		var err_str := "HTTP request failed (result %d)." % result
 		request_failed.emit(err_str)
 		return
 	
 	var body_text := body.get_string_from_utf8()
 	if response_code < 200 or response_code >= 300:
+		_reset_agent_state()
 		var err_msg := "API Error %d: %s" % [response_code, _extract_error_detail(body_text)]
 		request_failed.emit(err_msg)
 		return
@@ -485,29 +567,139 @@ func _parse_and_finalize_json(body_text: String) -> void:
 	var json := JSON.new()
 	var parse_err := json.parse(body_text)
 	if parse_err != OK:
+		_reset_agent_state()
+		status_changed.emit(false, "")
 		request_failed.emit("Failed to parse API JSON response: %s" % json.get_error_message())
 		return
 	
 	var data = json.get_data()
 	if not data is Dictionary:
+		_reset_agent_state()
+		status_changed.emit(false, "")
 		request_failed.emit("Unexpected response format from API.")
 		return
 	
 	var parts := _extract_reply_parts(data, _current_provider)
 	var reply_text := str(parts.get("text", "")).strip_edges()
 	var thinking_text := str(parts.get("thinking", "")).strip_edges()
-	if reply_text.is_empty() and thinking_text.is_empty():
+	var turn_usage := _extract_usage(data, _current_provider)
+	var tool_calls: Array[Dictionary] = ToolAgent.extract_tool_calls_from_json(data, _current_provider) if _agent_active else ([] as Array[Dictionary])
+	_handle_parsed_hop(reply_text, thinking_text, turn_usage, tool_calls)
+
+
+func _handle_parsed_hop(reply_text: String, thinking_text: String, hop_usage: Dictionary, tool_calls: Array[Dictionary]) -> void:
+	_agent_accumulated_usage["prompt_tokens"] = int(_agent_accumulated_usage.get("prompt_tokens", 0)) + int(hop_usage.get("prompt_tokens", 0))
+	_agent_accumulated_usage["completion_tokens"] = int(_agent_accumulated_usage.get("completion_tokens", 0)) + int(hop_usage.get("completion_tokens", 0))
+	_agent_accumulated_usage["total_tokens"] = int(_agent_accumulated_usage.get("total_tokens", 0)) + int(hop_usage.get("total_tokens", 0))
+	if not thinking_text.is_empty():
+		_agent_accumulated_thinking = thinking_text if _agent_accumulated_thinking.is_empty() else (_agent_accumulated_thinking + "\n\n" + thinking_text)
+	
+	if _agent_active and not tool_calls.is_empty() and _agent_iteration < MAX_TOOL_ITERATIONS:
+		_pending_step_assistant_text = reply_text
+		_pending_step_assistant_thinking = thinking_text
+		_pending_tool_queue = tool_calls.duplicate(true)
+		_pending_tool_results.clear()
+		call_deferred("_process_next_tool_in_queue")
+		return
+	
+	var final_usage := _agent_accumulated_usage.duplicate() if _agent_active else hop_usage
+	var final_thinking := _agent_accumulated_thinking.strip_edges() if _agent_active else thinking_text
+	var final_tool_summaries := _agent_tool_summaries.duplicate()
+	_reset_agent_state()
+	status_changed.emit(false, "")
+	
+	if reply_text.is_empty() and final_thinking.is_empty():
 		request_failed.emit("Received empty response from LLM.")
 		return
 	if reply_text.is_empty():
 		reply_text = "*(Model stopped during reasoning before outputting a final answer.)*"
 	
-	var turn_usage := _extract_usage(data, _current_provider)
-	_finalize_success(reply_text, turn_usage, thinking_text)
+	_finalize_success(reply_text, final_usage, final_thinking, final_tool_summaries)
 
 
-func _finalize_success(reply_text: String, turn_usage: Dictionary, thinking_text: String = "") -> void:
+func _process_next_tool_in_queue() -> void:
+	if not _agent_active or _cancelled:
+		_reset_agent_state()
+		status_changed.emit(false, "")
+		return
+	if _pending_tool_queue.is_empty():
+		_agent_steps.append({
+			"assistant_text": _pending_step_assistant_text,
+			"assistant_thinking": _pending_step_assistant_thinking,
+			"tool_calls": _pending_tool_results_to_wire_calls(),
+			"tool_results": _pending_tool_results.duplicate(true),
+		})
+		_agent_iteration += 1
+		status_changed.emit(true, "Thinking...")
+		_dispatch_agent_iteration()
+		return
+	
+	var tc: Dictionary = _pending_tool_queue[0]
+	var cid := str(tc.get("id", ""))
+	var tool_name := str(tc.get("name", ""))
+	var args: Dictionary = tc.get("arguments", {}) if tc.get("arguments") is Dictionary else {}
+	var summary := ToolAgent.format_tool_summary(tool_name, args)
+	
+	if not _agent_auto_approve and ToolAgent.requires_confirmation(tool_name, args):
+		_awaiting_confirmation = true
+		tool_confirmation_requested.emit(cid, tool_name, args.duplicate(true), summary, ToolAgent.is_high_risk_tool(tool_name))
+		return
+	
+	_pending_tool_queue.pop_front()
+	_execute_and_record_tool(tc, true)
+	call_deferred("_process_next_tool_in_queue")
+
+
+func _pending_tool_results_to_wire_calls() -> Array[Dictionary]:
+	var wire: Array[Dictionary] = []
+	for entry in _pending_tool_results:
+		var item := {
+			"id": str(entry.get("id", "")),
+			"name": str(entry.get("name", "")),
+			"arguments": entry.get("arguments", {}),
+		}
+		if entry.has("thought_signature") and not str(entry["thought_signature"]).is_empty():
+			item["thought_signature"] = str(entry["thought_signature"])
+		wire.append(item)
+	return wire
+
+
+func _execute_and_record_tool(tc: Dictionary, approved: bool) -> void:
+	var cid := str(tc.get("id", ""))
+	var tool_name := str(tc.get("name", ""))
+	var raw_args: Dictionary = tc.get("arguments", {}) if tc.get("arguments") is Dictionary else {}
+	var summary := ToolAgent.format_tool_summary(tool_name, raw_args)
+	var result: Dictionary = {}
+	var status := "ok"
+	if approved:
+		tool_call_started.emit(cid, tool_name, summary, _agent_iteration)
+		var exec_args := ToolAgent.coerce_tool_args_for_execution(tool_name, raw_args)
+		result = ToolRegistry.execute_tool(tool_name, exec_args)
+		if result.has("error"):
+			status = "error"
+			_agent_tool_summaries.append("✗ %s — %s" % [summary, str(result["error"])])
+		else:
+			_agent_tool_summaries.append("✓ %s" % summary)
+	else:
+		status = "denied"
+		result = {"error": "Action denied by user. Do not retry this blocked action; explain or proceed another way."}
+		_agent_tool_summaries.append("⊘ Denied: %s" % summary)
+	
+	var rec := {
+		"id": cid,
+		"name": tool_name,
+		"arguments": raw_args,
+		"result": result,
+	}
+	if tc.has("thought_signature") and not str(tc["thought_signature"]).is_empty():
+		rec["thought_signature"] = str(tc["thought_signature"])
+	_pending_tool_results.append(rec)
+	tool_call_finished.emit(cid, tool_name, summary, result, status)
+
+
+func _finalize_success(reply_text: String, turn_usage: Dictionary, thinking_text: String = "", tool_summaries: Array[String] = []) -> void:
 	_last_thinking = thinking_text.strip_edges()
+	_last_tool_summaries = tool_summaries.duplicate()
 	var hist_entry := {
 		"role": "assistant",
 		"content": reply_text,
@@ -515,6 +707,8 @@ func _finalize_success(reply_text: String, turn_usage: Dictionary, thinking_text
 	}
 	if not _last_thinking.is_empty():
 		hist_entry["thinking"] = _last_thinking
+	if not _last_tool_summaries.is_empty():
+		hist_entry["tool_summaries"] = _last_tool_summaries.duplicate()
 	_history.append(hist_entry)
 	save_history()
 	
@@ -612,7 +806,7 @@ func _extract_error_detail(body_text: String) -> String:
 	return body_text.substr(0, 160)
 
 
-func _build_system_prompt() -> String:
+func _build_system_prompt(tools_enabled: bool = false) -> String:
 	var ver := Engine.get_version_info().get("string", "4.x")
 	var active_scene_info := ""
 	if Engine.is_editor_hint() and EditorInterface != null:
@@ -626,6 +820,8 @@ func _build_system_prompt() -> String:
 				]
 	
 	var base_prompt := "You are LittleHelper, an AI pair programmer embedded directly in the Godot 4 editor dock.\nEngine: Godot %s.%s\nProvide helpful, accurate, and idiomatic GDScript 2.0 advice. Format code blocks using ```gdscript." % [ver, active_scene_info]
+	if tools_enabled:
+		base_prompt += "\nYou have direct Godot editor tools (inspect scene tree/nodes/scripts/logs, query ClassDB, edit scenes with UndoRedo, patch/write scripts). Inspect relevant files or nodes with tools before guessing."
 	
 	var settings := _load_settings()
 	var custom_inst: String = str(settings.get("custom_instructions", "")).strip_edges()
@@ -712,7 +908,8 @@ func _load_settings() -> Dictionary:
 			"endpoint": str(cfg.get_value("llm", "endpoint", "")),
 			"temperature": float(cfg.get_value("llm", "temperature", 0.7)),
 			"thinking_level": int(cfg.get_value("llm", "thinking_level", 0)),
-			"custom_instructions": str(cfg.get_value("llm", "custom_instructions", ""))
+			"custom_instructions": str(cfg.get_value("llm", "custom_instructions", "")),
+			"enable_tools": bool(cfg.get_value("llm", "enable_tools", true))
 		}
 	return {
 		"provider": 0,
@@ -721,12 +918,17 @@ func _load_settings() -> Dictionary:
 		"endpoint": "https://api.openai.com/v1/chat/completions",
 		"temperature": 0.7,
 		"thinking_level": 0,
-		"custom_instructions": ""
+		"custom_instructions": "",
+		"enable_tools": true
 	}
 
 
 func get_last_thinking() -> String:
 	return _last_thinking
+
+
+func get_last_tool_summaries() -> Array[String]:
+	return _last_tool_summaries.duplicate()
 
 
 func get_last_usage() -> Dictionary:

@@ -78,6 +78,10 @@ var _streaming_col: Control = null
 var _streaming_rtl: RichTextLabel = null
 var _streaming_dots: Control = null
 var _streaming_think: Dictionary = {}
+var _streaming_tools: Dictionary = {}
+var _streaming_vbox: VBoxContainer = null
+var _tool_confirm_card: Control = null
+var _streaming_tool_lines: Array[String] = []
 var _streaming_text: String = ""
 var _streaming_thinking: String = ""
 var _last_stream_render_msec: int = -1000
@@ -93,6 +97,7 @@ var custom_instructions_edit: TextEdit = null
 var show_tooltips_check: CheckBox = null
 var _show_input_tooltips: bool = true
 var show_timestamps_check: CheckBox = null
+var enable_tools_check: CheckBox = null
 var _show_timestamps: bool = true
 var _timestamp_timer: Timer = null
 var _default_prompt_tooltip: String = ""
@@ -138,6 +143,9 @@ func _ready() -> void:
 		_llm_client.response_received.connect(_on_llm_response)
 		_llm_client.stream_chunk.connect(_on_llm_stream_chunk)
 		_llm_client.thinking_chunk.connect(_on_llm_thinking_chunk)
+		_llm_client.tool_call_started.connect(_on_llm_tool_call_started)
+		_llm_client.tool_call_finished.connect(_on_llm_tool_call_finished)
+		_llm_client.tool_confirmation_requested.connect(_on_llm_tool_confirmation_requested)
 		_llm_client.request_failed.connect(_on_llm_error)
 		_llm_client.status_changed.connect(_on_llm_status_changed)
 		_llm_client.usage_updated.connect(_on_llm_usage_updated)
@@ -578,6 +586,7 @@ func _on_send_pressed() -> void:
 	if _is_busy:
 		var partial_text := _streaming_text.strip_edges()
 		var partial_thinking := _streaming_thinking.strip_edges()
+		var partial_tools := _streaming_tool_lines.duplicate()
 		_clear_streaming_bubble()
 		var cancelled_prompt := _active_prompt_text
 		var cancelled_atts := _active_prompt_attachments.duplicate()
@@ -591,11 +600,11 @@ func _on_send_pressed() -> void:
 			set_idle()
 		if not partial_text.is_empty():
 			var cancelled_md := partial_text + "\n\n*[Cancelled]*"
-			_append_message("LittleHelper", cancelled_md, true, cancelled_prompt, cancelled_idx, partial_text, false, true, -1, cancelled_atts, "", partial_thinking)
+			_append_message("LittleHelper", cancelled_md, true, cancelled_prompt, cancelled_idx, partial_text, false, true, -1, cancelled_atts, "", partial_thinking, partial_tools)
 		elif not partial_thinking.is_empty():
-			_append_message("LittleHelper", "*[Cancelled during thinking]*", true, cancelled_prompt, cancelled_idx, partial_thinking, false, true, -1, cancelled_atts, "", partial_thinking)
+			_append_message("LittleHelper", "*[Cancelled during thinking]*", true, cancelled_prompt, cancelled_idx, partial_thinking, false, true, -1, cancelled_atts, "", partial_thinking, partial_tools)
 		elif not cancelled_prompt.is_empty():
-			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.", false, false, -1, cancelled_atts)
+			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.", false, false, -1, cancelled_atts, "", "", partial_tools)
 		return
 	_on_prompt_submitted(prompt_input.text)
 
@@ -692,6 +701,8 @@ func _build_mode_status_text() -> String:
 func _clear_streaming_bubble() -> void:
 	if is_instance_valid(_streaming_dots):
 		ChatBubbles.stop_thinking_wave(_streaming_dots)
+	if is_instance_valid(_tool_confirm_card):
+		_tool_confirm_card.queue_free()
 	if is_instance_valid(_streaming_row):
 		var parent := _streaming_row.get_parent()
 		if is_instance_valid(parent):
@@ -699,9 +710,13 @@ func _clear_streaming_bubble() -> void:
 		_streaming_row.queue_free()
 	_streaming_row = null
 	_streaming_col = null
+	_streaming_vbox = null
 	_streaming_rtl = null
 	_streaming_dots = null
 	_streaming_think = {}
+	_streaming_tools = {}
+	_tool_confirm_card = null
+	_streaming_tool_lines.clear()
 	_streaming_text = ""
 	_streaming_thinking = ""
 	_last_stream_render_msec = -1000
@@ -716,9 +731,11 @@ func _ensure_streaming_row(show_dots: bool) -> bool:
 	var created: Dictionary = ChatBubbles.create_streaming_ai_row(_get_bubble_theme_colors(), _on_chat_meta_clicked, show_dots)
 	_streaming_row = created["row"]
 	_streaming_col = created["col"]
+	_streaming_vbox = created.get("vbox", null)
 	_streaming_rtl = created["rtl"]
 	_streaming_dots = created["dots"]
 	_streaming_think = created.get("think", {})
+	_streaming_tools = created.get("tools", {})
 	_hide_starter_chips()
 	message_list.add_child(_streaming_row)
 	return true
@@ -804,11 +821,71 @@ func _render_streaming_text(now_msec: int) -> void:
 	_scroll_to_bottom()
 
 
+func _on_llm_tool_call_started(_call_id: String, _tool_name: String, summary: String, _iteration: int) -> void:
+	if not is_instance_valid(message_list):
+		return
+	_ensure_streaming_row(false)
+	_hide_thinking_dots_and_expand()
+	var live_lines := _streaming_tool_lines.duplicate()
+	live_lines.append("⟳ Running %s..." % summary)
+	_update_streaming_tools_log(live_lines, "Running tool...")
+
+
+func _on_llm_tool_call_finished(_call_id: String, _tool_name: String, summary: String, result: Dictionary, status: String) -> void:
+	if status == "ok":
+		_streaming_tool_lines.append("✓ %s" % summary)
+	elif status == "denied":
+		_streaming_tool_lines.append("⊘ Denied: %s" % summary)
+	else:
+		_streaming_tool_lines.append("✗ %s — %s" % [summary, str(result.get("error", "Failed"))])
+	_update_streaming_tools_log(_streaming_tool_lines, "Tools (%d)" % _streaming_tool_lines.size())
+
+
+func _update_streaming_tools_log(lines: Array[String], title_label: String) -> void:
+	var tools_box = _streaming_tools.get("container", null)
+	var tools_rtl = _streaming_tools.get("rtl", null)
+	if is_instance_valid(tools_box):
+		tools_box.visible = true
+		ChatBubbles.set_thinking_block_expanded(_streaming_tools, true, title_label)
+	if is_instance_valid(tools_rtl):
+		tools_rtl.text = ChatBubbles.format_tool_summaries_bbcode(lines)
+	_scroll_to_bottom()
+
+
+func _on_llm_tool_confirmation_requested(_call_id: String, tool_name: String, args: Dictionary, summary: String, is_high_risk: bool) -> void:
+	if not is_instance_valid(message_list):
+		return
+	_ensure_streaming_row(false)
+	_hide_thinking_dots_and_expand()
+	if is_instance_valid(_tool_confirm_card):
+		_tool_confirm_card.queue_free()
+		_tool_confirm_card = null
+	_tool_confirm_card = ChatBubbles.create_tool_confirmation_card(
+		tool_name,
+		summary,
+		args,
+		is_high_risk,
+		_get_bubble_theme_colors(),
+		func(approved: bool, allow_all: bool):
+			if is_instance_valid(_tool_confirm_card):
+				_tool_confirm_card.queue_free()
+				_tool_confirm_card = null
+			if _llm_client and _llm_client.has_method("resolve_tool_confirmation"):
+				_llm_client.resolve_tool_confirmation(approved, allow_all)
+	)
+	if is_instance_valid(_streaming_vbox):
+		_streaming_vbox.add_child(_tool_confirm_card)
+	_scroll_to_bottom()
+
+
 func _on_llm_response(text: String) -> void:
 	set_idle()
 	var final_thinking: String = str(_llm_client.get_last_thinking()) if (_llm_client and _llm_client.has_method("get_last_thinking")) else _streaming_thinking.strip_edges()
 	if final_thinking.is_empty():
 		final_thinking = _streaming_thinking.strip_edges()
+	var final_tools: Array[String] = _llm_client.get_last_tool_summaries() if (_llm_client and _llm_client.has_method("get_last_tool_summaries")) else _streaming_tool_lines.duplicate()
+	if final_tools.is_empty():
+		final_tools = _streaming_tool_lines.duplicate()
 	_clear_streaming_bubble()
 	var prompt_used := _active_prompt_text
 	var atts_used := _active_prompt_attachments.duplicate()
@@ -816,13 +893,14 @@ func _on_llm_response(text: String) -> void:
 	_active_prompt_text = ""
 	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
-	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true, -1, atts_used, "", final_thinking)
+	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true, -1, atts_used, "", final_thinking, final_tools)
 
 
 func _on_llm_error(error_msg: String) -> void:
 	set_error("Request error")
 	var partial_text := _streaming_text.strip_edges()
 	var partial_thinking := _streaming_thinking.strip_edges()
+	var partial_tools := _streaming_tool_lines.duplicate()
 	_clear_streaming_bubble()
 	var prompt_used := _active_prompt_text
 	var atts_used := _active_prompt_attachments.duplicate()
@@ -832,11 +910,11 @@ func _on_llm_error(error_msg: String) -> void:
 	_active_prompt_hist_idx = -1
 	if not partial_text.is_empty():
 		var err_md := partial_text + "\n\n> *Stream interrupted: %s*" % error_msg
-		_append_message("LittleHelper", err_md, true, prompt_used, hist_idx, partial_text, false, true, -1, atts_used, "", partial_thinking)
+		_append_message("LittleHelper", err_md, true, prompt_used, hist_idx, partial_text, false, true, -1, atts_used, "", partial_thinking, partial_tools)
 	elif not partial_thinking.is_empty():
-		_append_message("LittleHelper", "> *Stream interrupted during thinking: %s*" % error_msg, true, prompt_used, hist_idx, partial_thinking, false, true, -1, atts_used, "", partial_thinking)
+		_append_message("LittleHelper", "> *Stream interrupted during thinking: %s*" % error_msg, true, prompt_used, hist_idx, partial_thinking, false, true, -1, atts_used, "", partial_thinking, partial_tools)
 	else:
-		_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used)
+		_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used, "", "", partial_tools)
 	get_tree().create_timer(4.0).timeout.connect(func():
 		if is_instance_valid(self):
 			set_idle()
@@ -870,11 +948,17 @@ func _on_clear_pressed() -> void:
 func _clear_message_list() -> void:
 	if is_instance_valid(_streaming_dots):
 		ChatBubbles.stop_thinking_wave(_streaming_dots)
+	if is_instance_valid(_tool_confirm_card):
+		_tool_confirm_card.queue_free()
 	_streaming_row = null
 	_streaming_col = null
+	_streaming_vbox = null
 	_streaming_rtl = null
 	_streaming_dots = null
 	_streaming_think = {}
+	_streaming_tools = {}
+	_tool_confirm_card = null
+	_streaming_tool_lines.clear()
 	_streaming_text = ""
 	_streaming_thinking = ""
 	_last_stream_render_msec = -1000
@@ -949,7 +1033,7 @@ func _apply_scroll_to_bottom() -> void:
 		chat_scroll.scroll_vertical = int(ceilf(vbar.max_value))
 
 
-func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1, attachments: Array[String] = [], edit_text: String = "", thinking: String = "") -> void:
+func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1, attachments: Array[String] = [], edit_text: String = "", thinking: String = "", tool_summaries: Array[String] = []) -> void:
 	var copy_text := raw_copy if not raw_copy.is_empty() else message
 	var resolved_ts := timestamp if timestamp >= 0 else (int(Time.get_unix_time_from_system()) if show_actions else 0)
 	var turn := {
@@ -965,6 +1049,7 @@ func _append_message(sender: String, message: String, show_actions: bool = true,
 		"is_markdown": is_markdown,
 		"timestamp": resolved_ts,
 		"thinking": thinking.strip_edges(),
+		"tool_summaries": tool_summaries.duplicate(),
 	}
 	var turn_idx := _chat_turns.size()
 	_chat_turns.append(turn)
@@ -1598,7 +1683,10 @@ func _restore_chat_history() -> void:
 			last_user_hist_idx = i
 			_append_message(sender, content, true, "", i, content, false, false, ts)
 		else:
-			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true, ts, [], "", str(m.get("thinking", "")))
+			var restored_tools: Array[String] = []
+			for ts_item in m.get("tool_summaries", []):
+				restored_tools.append(str(ts_item))
+			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true, ts, [], "", str(m.get("thinking", "")), restored_tools)
 
 
 func _record_prompt_history(prompt_text: String) -> void:

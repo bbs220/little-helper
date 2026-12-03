@@ -3,6 +3,8 @@ extends RefCounted
 
 ## Incremental SSE and NDJSON stream frame decoder and URL parser for multi-provider LLM streaming.
 
+const ToolAgent = preload("res://addons/LittleHelper/src/agent/tool_agent.gd")
+
 var _provider: int = 0
 var _is_ndjson: bool = false
 var _byte_buf: PackedByteArray = PackedByteArray()
@@ -14,6 +16,8 @@ var usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_toke
 var finished: bool = false
 var _in_think_tag: bool = false
 var _tag_carry: String = ""
+var _tool_calls_by_index: Dictionary = {}
+var _direct_tool_calls: Array[Dictionary] = []
 
 
 func _init(provider: int = 0, url: String = "") -> void:
@@ -241,6 +245,8 @@ func _extract_openai_parts(data: Dictionary) -> Dictionary:
 					out_think += rc
 				elif delta.get("reasoning", null) is String:
 					out_think += str(delta["reasoning"])
+				if delta.get("tool_calls") is Array:
+					_accumulate_openai_tool_deltas(delta["tool_calls"])
 				var content = delta.get("content", null)
 				if content is String:
 					var split := _split_inline_think_tags(content)
@@ -253,6 +259,8 @@ func _extract_openai_parts(data: Dictionary) -> Dictionary:
 					out_think += m_rc
 				elif msg.get("reasoning", null) is String:
 					out_think += str(msg["reasoning"])
+				if msg.get("tool_calls") is Array:
+					_accumulate_openai_tool_deltas(msg["tool_calls"])
 				var m_content = msg.get("content", null)
 				if m_content is String:
 					var m_split := _split_inline_think_tags(m_content)
@@ -280,10 +288,24 @@ func _extract_anthropic_parts(data: Dictionary) -> Dictionary:
 				return {"text": str(delta.get("text", "")), "thinking": ""}
 			elif d_type == "thinking_delta":
 				return {"text": "", "thinking": str(delta.get("thinking", ""))}
+			elif d_type == "input_json_delta":
+				var idx := int(data.get("index", 0))
+				var entry := _ensure_indexed_tool_call(idx)
+				entry["arg_str"] = str(entry["arg_str"]) + str(delta.get("partial_json", ""))
 	elif ev_type == "content_block_start":
 		var blk = data.get("content_block", {})
-		if blk is Dictionary and str(blk.get("type", "")) == "thinking":
-			return {"text": "", "thinking": str(blk.get("thinking", ""))}
+		if blk is Dictionary:
+			var b_type := str(blk.get("type", ""))
+			if b_type == "thinking":
+				return {"text": "", "thinking": str(blk.get("thinking", ""))}
+			elif b_type == "tool_use":
+				var idx := int(data.get("index", _tool_calls_by_index.size()))
+				var entry := _ensure_indexed_tool_call(idx)
+				entry["id"] = str(blk.get("id", ""))
+				entry["name"] = str(blk.get("name", ""))
+				if blk.get("input") is Dictionary and not (blk["input"] as Dictionary).is_empty():
+					entry["args_dict"] = blk["input"]
+					entry["has_args_dict"] = true
 	elif ev_type == "message_stop":
 		finished = true
 	return {"text": "", "thinking": ""}
@@ -313,11 +335,22 @@ func _extract_gemini_parts(data: Dictionary) -> Dictionary:
 			var content = c0.get("content", {})
 			if content is Dictionary and content.get("parts") is Array:
 				for p in content["parts"]:
-					if p is Dictionary and p.has("text"):
-						if bool(p.get("thought", false)):
-							out_think += str(p["text"])
-						else:
-							out_text += str(p["text"])
+					if p is Dictionary:
+						if p.get("functionCall") is Dictionary:
+							var fc: Dictionary = p["functionCall"]
+							var tc_name := str(fc.get("name", "")).strip_edges()
+							if not tc_name.is_empty():
+								_direct_tool_calls.append(ToolAgent.normalize_tool_call_entry({
+									"id": "gem_call_%d" % (_direct_tool_calls.size() + 1),
+									"name": tc_name,
+									"arguments": fc.get("args", {}),
+									"thought_signature": str(p.get("thoughtSignature", "")),
+								}, _direct_tool_calls.size()))
+						elif p.has("text"):
+							if bool(p.get("thought", false)):
+								out_think += str(p["text"])
+							else:
+								out_text += str(p["text"])
 	return {"text": out_text, "thinking": out_think}
 
 
@@ -339,6 +372,16 @@ func _extract_ollama_ndjson_parts(data: Dictionary) -> Dictionary:
 	if msg is Dictionary:
 		if msg.has("thinking") and msg["thinking"] is String:
 			out_think += str(msg["thinking"])
+		if msg.get("tool_calls") is Array:
+			for tc in msg["tool_calls"]:
+				if tc is Dictionary:
+					var fn = tc.get("function", {})
+					if fn is Dictionary and not str(fn.get("name", "")).is_empty():
+						_direct_tool_calls.append(ToolAgent.normalize_tool_call_entry({
+							"id": str(tc.get("id", "")),
+							"name": str(fn.get("name", "")),
+							"arguments": fn.get("arguments", {}),
+						}, _direct_tool_calls.size()))
 		if msg.has("content") and msg["content"] is String:
 			var split := _split_inline_think_tags(str(msg["content"]))
 			out_text += str(split["text"])
@@ -350,6 +393,62 @@ func _extract_ollama_ndjson_parts(data: Dictionary) -> Dictionary:
 		out_text += str(r_split["text"])
 		out_think += str(r_split["thinking"])
 	return {"text": out_text, "thinking": out_think}
+
+
+func _ensure_indexed_tool_call(idx: int) -> Dictionary:
+	if not _tool_calls_by_index.has(idx):
+		_tool_calls_by_index[idx] = {
+			"id": "",
+			"name": "",
+			"arg_str": "",
+			"args_dict": {},
+			"has_args_dict": false,
+		}
+	return _tool_calls_by_index[idx]
+
+
+func _accumulate_openai_tool_deltas(tc_list: Array) -> void:
+	for tc in tc_list:
+		if not tc is Dictionary:
+			continue
+		var idx := int(tc.get("index", 0))
+		var entry := _ensure_indexed_tool_call(idx)
+		var tc_id := str(tc.get("id", "")).strip_edges()
+		if not tc_id.is_empty():
+			entry["id"] = tc_id
+		var fn = tc.get("function", null)
+		if fn is Dictionary:
+			var fn_name := str(fn.get("name", ""))
+			if not fn_name.is_empty():
+				entry["name"] = str(entry["name"]) + fn_name
+			if fn.has("arguments"):
+				var raw_args = fn["arguments"]
+				if raw_args is Dictionary:
+					entry["args_dict"] = raw_args
+					entry["has_args_dict"] = true
+				elif raw_args is String:
+					entry["arg_str"] = str(entry["arg_str"]) + raw_args
+
+
+func get_tool_calls() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var indices := _tool_calls_by_index.keys()
+	indices.sort()
+	for i in indices:
+		var raw: Dictionary = _tool_calls_by_index[i]
+		var name_str := str(raw.get("name", "")).strip_edges()
+		if name_str.is_empty():
+			continue
+		var args_source: Variant = raw.get("args_dict", {}) if bool(raw.get("has_args_dict", false)) else str(raw.get("arg_str", ""))
+		result.append(ToolAgent.normalize_tool_call_entry({
+			"id": str(raw.get("id", "")),
+			"name": name_str,
+			"arguments": args_source,
+		}, result.size()))
+	for d_call in _direct_tool_calls:
+		if not str(d_call.get("name", "")).is_empty():
+			result.append(d_call.duplicate(true))
+	return result
 
 
 func _extract_ollama_ndjson_usage(data: Dictionary) -> void:

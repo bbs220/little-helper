@@ -113,6 +113,13 @@ func _setup_thinking_and_instructions_ui() -> void:
 	_dock.show_timestamps_check.button_pressed = true
 	_dock.show_timestamps_check.toggled.connect(func(pressed: bool): _dock.set_timestamps_enabled(pressed))
 	_dock.direct_ai_section.add_child(_dock.show_timestamps_check)
+	
+	_dock.enable_tools_check = CheckBox.new()
+	_dock.enable_tools_check.name = "EnableToolsCheck"
+	_dock.enable_tools_check.text = "Enable agent tool calling (24 editor tools)"
+	_dock.enable_tools_check.tooltip_text = "Allow In-Engine AI to inspect scenes/scripts/logs and propose UndoRedo edits (mutating tools prompt for confirmation)"
+	_dock.enable_tools_check.button_pressed = true
+	_dock.direct_ai_section.add_child(_dock.enable_tools_check)
 
 
 func on_provider_selected(index: int, update_defaults: bool = true) -> void:
@@ -147,6 +154,8 @@ func load_settings() -> void:
 			_dock.thinking_level_option.selected = clampi(int(config.get_value("llm", "thinking_level", 0)), 0, _dock.thinking_level_option.item_count - 1)
 		if is_instance_valid(_dock.custom_instructions_edit):
 			_dock.custom_instructions_edit.text = str(config.get_value("llm", "custom_instructions", ""))
+		if is_instance_valid(_dock.enable_tools_check):
+			_dock.enable_tools_check.button_pressed = bool(config.get_value("llm", "enable_tools", true))
 		var show_tips := bool(config.get_value("general", "show_input_tooltips", true))
 		if is_instance_valid(_dock.show_tooltips_check):
 			_dock.show_tooltips_check.button_pressed = show_tips
@@ -165,6 +174,8 @@ func load_settings() -> void:
 		on_provider_selected(0, true)
 		if is_instance_valid(_dock.thinking_level_option):
 			_dock.thinking_level_option.selected = 0
+		if is_instance_valid(_dock.enable_tools_check):
+			_dock.enable_tools_check.button_pressed = true
 		if is_instance_valid(_dock.show_tooltips_check):
 			_dock.show_tooltips_check.button_pressed = true
 		_dock.set_input_tooltips_enabled(true)
@@ -231,6 +242,8 @@ func save_settings() -> void:
 		config.set_value("llm", "thinking_level", _dock.thinking_level_option.selected)
 	if is_instance_valid(_dock.custom_instructions_edit):
 		config.set_value("llm", "custom_instructions", _dock.custom_instructions_edit.text.strip_edges())
+	if is_instance_valid(_dock.enable_tools_check):
+		config.set_value("llm", "enable_tools", _dock.enable_tools_check.button_pressed)
 	if is_instance_valid(_dock.show_tooltips_check):
 		config.set_value("general", "show_input_tooltips", _dock.show_tooltips_check.button_pressed)
 		_dock.set_input_tooltips_enabled(_dock.show_tooltips_check.button_pressed)
