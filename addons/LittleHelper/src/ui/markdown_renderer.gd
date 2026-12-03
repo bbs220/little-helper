@@ -4,6 +4,7 @@ extends RefCounted
 ## Converts raw LLM Markdown replies into clean Godot RichTextLabel BBCode while extracting fenced code blocks.
 
 static var _link_regex: RegEx = null
+static var _autolink_regex: RegEx = null
 static var _bold_italic_regex: RegEx = null
 static var _bold_regex: RegEx = null
 static var _bold_under_regex: RegEx = null
@@ -14,6 +15,7 @@ static var _heading_regex: RegEx = null
 static var _ul_regex: RegEx = null
 static var _ol_regex: RegEx = null
 static var _hr_regex: RegEx = null
+static var _table_sep_regex: RegEx = null
 
 
 static func render_segments(md_text: String, start_block_idx: int = 0) -> Dictionary:
@@ -23,13 +25,15 @@ static func render_segments(md_text: String, start_block_idx: int = 0) -> Dictio
 	var segments: Array[Dictionary] = []
 	var prose_lines: Array[String] = []
 	var code_blocks: Array[String] = []
-	
+
 	var in_fence := false
 	var fence_marker := "```"
 	var fence_lang := ""
 	var fence_lines: Array[String] = []
-	
-	for line in lines:
+
+	var i := 0
+	while i < lines.size():
+		var line := lines[i]
 		var trimmed := line.strip_edges()
 		if not in_fence:
 			if trimmed.begins_with("```") or trimmed.begins_with("~~~"):
@@ -38,6 +42,12 @@ static func render_segments(md_text: String, start_block_idx: int = 0) -> Dictio
 				fence_marker = trimmed.substr(0, 3)
 				fence_lang = trimmed.substr(3).strip_edges()
 				fence_lines.clear()
+				i += 1
+				continue
+			if i + 1 < lines.size() and _is_table_start(line, lines[i + 1]):
+				var table_res := _consume_table_bbcode(lines, i)
+				prose_lines.append(str(table_res["bbcode"]))
+				i = int(table_res["next_index"])
 				continue
 			prose_lines.append(_render_block_line(line))
 		else:
@@ -48,12 +58,13 @@ static func render_segments(md_text: String, start_block_idx: int = 0) -> Dictio
 				fence_lines.clear()
 			else:
 				fence_lines.append(line)
-	
+		i += 1
+
 	if in_fence:
 		_append_code_segment(fence_lang, fence_lines, start_block_idx, code_blocks, segments)
 	else:
 		_flush_prose_segment(prose_lines, segments)
-	
+
 	return {
 		"segments": segments,
 		"code_blocks": code_blocks,
@@ -119,8 +130,13 @@ static func _render_block_line(line: String) -> String:
 		return "[b][color=#b8e6ff]%s[/color][/b]" % body
 	
 	if trimmed.begins_with(">"):
-		var quote_body := trimmed.substr(1).strip_edges()
-		return "[color=#6a7788]┃[/color] [i][color=#b4c0cf]%s[/color][/i]" % _render_inline(quote_body)
+		var depth := 0
+		var q := trimmed
+		while q.begins_with(">"):
+			depth += 1
+			q = q.substr(1).strip_edges()
+		var bars := "[color=#6a7788]┃[/color] ".repeat(mini(depth, 4))
+		return "%s[i][color=#b4c0cf]%s[/color][/i]" % [bars, _render_inline(q)]
 	
 	var ulm := _ul_regex.search(line)
 	if ulm:
@@ -140,7 +156,7 @@ static func _render_block_line(line: String) -> String:
 static func _render_inline(text: String) -> String:
 	if text.is_empty():
 		return ""
-	# Replace inline `code` spans with placeholders first so **bold** / *italic* / [links]
+	# Replace inline `code` / ``code`` spans with placeholders first so **bold** / *italic* / [links]
 	# still match across inline code (e.g. **`Player` script**), while keeping code contents raw.
 	var placeholders: Array[String] = []
 	var rebuilt := ""
@@ -151,17 +167,30 @@ static func _render_inline(text: String) -> String:
 		if tick_start == -1:
 			rebuilt += text.substr(pos)
 			break
-		var tick_end := text.find("`", tick_start + 1)
+		var tick_len := 1
+		while tick_start + tick_len < n and text.unicode_at(tick_start + tick_len) == 96:
+			tick_len += 1
+		var close_marker := "`".repeat(tick_len)
+		var tick_end := text.find(close_marker, tick_start + tick_len)
+		while tick_end != -1 and tick_end + tick_len < n and text.unicode_at(tick_end + tick_len) == 96:
+			# Skip longer backtick runs when looking for an exact tick_len closer
+			var run_end := tick_end + tick_len
+			while run_end < n and text.unicode_at(run_end) == 96:
+				run_end += 1
+			tick_end = text.find(close_marker, run_end)
 		if tick_end == -1:
-			rebuilt += text.substr(pos)
-			break
+			rebuilt += text.substr(pos, tick_start + tick_len - pos)
+			pos = tick_start + tick_len
+			continue
 		if tick_start > pos:
 			rebuilt += text.substr(pos, tick_start - pos)
-		var code_span := text.substr(tick_start + 1, tick_end - tick_start - 1)
+		var code_span := text.substr(tick_start + tick_len, tick_end - tick_start - tick_len)
+		if tick_len > 1 and code_span.length() >= 2 and code_span.begins_with(" ") and code_span.ends_with(" "):
+			code_span = code_span.substr(1, code_span.length() - 2)
 		var token := "\u001aLH_CODE_%d\u001a" % placeholders.size()
 		placeholders.append("[color=#93d4ff][code]%s[/code][/color]" % _escape_bbcode(code_span))
 		rebuilt += token
-		pos = tick_end + 1
+		pos = tick_end + tick_len
 
 	var out := _render_prose_segment(rebuilt)
 	for i in range(placeholders.size()):
@@ -172,22 +201,40 @@ static func _render_inline(text: String) -> String:
 static func _render_prose_segment(segment: String) -> String:
 	if segment.is_empty():
 		return ""
+	# Convert <https://...> autolinks to [url](url) before matching [label](url),
+	# and decode common LLM HTML entities (&nbsp;, <br>, &lt;, &gt;, &amp;, etc.)
+	var normalized := _decode_html_entities(_autolink_regex.sub(segment, "[$1]($1)", true))
 	# Parse [label](url) links before escaping '['
 	var out := ""
 	var cursor := 0
-	var matches := _link_regex.search_all(segment)
+	var matches := _link_regex.search_all(normalized)
 	for m in matches:
 		var start := m.get_start()
 		var end := m.get_end()
 		if start > cursor:
-			out += _apply_emphasis(_escape_bbcode(segment.substr(cursor, start - cursor)))
+			out += _apply_emphasis(_escape_bbcode(normalized.substr(cursor, start - cursor)))
 		var label := _apply_emphasis(_escape_bbcode(m.get_string(1)))
 		var url := _escape_bbcode(m.get_string(2).strip_edges())
 		out += "[url=%s][color=#66ccff]%s[/color][/url]" % [url, label]
 		cursor = end
-	if cursor < segment.length():
-		out += _apply_emphasis(_escape_bbcode(segment.substr(cursor)))
+	if cursor < normalized.length():
+		out += _apply_emphasis(_escape_bbcode(normalized.substr(cursor)))
 	return out
+
+
+static func _decode_html_entities(text: String) -> String:
+	if not text.contains("&") and not text.contains("<br"):
+		return text
+	return (text
+		.replace("<br />", "\n")
+		.replace("<br/>", "\n")
+		.replace("<br>", "\n")
+		.replace("&nbsp;", "\u00a0")
+		.replace("&lt;", "<")
+		.replace("&gt;", ">")
+		.replace("&quot;", "\"")
+		.replace("&#39;", "'")
+		.replace("&amp;", "&"))
 
 
 static func _apply_emphasis(escaped_text: String) -> String:
@@ -205,11 +252,97 @@ static func _escape_bbcode(text: String) -> String:
 	return text.replace("[", "[lb]")
 
 
+static func _is_table_start(header_line: String, sep_line: String) -> bool:
+	var h := header_line.strip_edges()
+	var s := sep_line.strip_edges()
+	if not h.contains("|") or not s.contains("-"):
+		return false
+	return _table_sep_regex.search(s) != null
+
+
+static func _consume_table_bbcode(lines: PackedStringArray, start_idx: int) -> Dictionary:
+	var header_cells := _split_table_row(lines[start_idx])
+	var sep_cells := _split_table_row(lines[start_idx + 1])
+	var col_count := maxi(header_cells.size(), 1)
+	var aligns: Array[String] = []
+	for c in range(col_count):
+		var raw_sep := sep_cells[c].strip_edges() if c < sep_cells.size() else "---"
+		if raw_sep.begins_with(":") and raw_sep.ends_with(":"):
+			aligns.append("center")
+		elif raw_sep.ends_with(":"):
+			aligns.append("right")
+		else:
+			aligns.append("left")
+
+	var out: Array[String] = ["[table=%d]" % col_count]
+	for c in range(col_count):
+		var cell_txt := _render_inline(header_cells[c] if c < header_cells.size() else "")
+		var aligned := _wrap_table_align(cell_txt, aligns[c])
+		out.append("[cell bg=#1d2533 border=#364254 padding=8,4,8,4][b][color=#99ddff]%s[/color][/b][/cell]" % aligned)
+
+	var idx := start_idx + 2
+	var row_num := 0
+	while idx < lines.size():
+		var t := lines[idx].strip_edges()
+		if t.is_empty() or not t.contains("|") or t.begins_with("```") or t.begins_with("~~~"):
+			break
+		var row_cells := _split_table_row(lines[idx])
+		var bg_hex := "#151a22" if (row_num % 2 == 0) else "#19202a"
+		for c in range(col_count):
+			var cell_txt := _render_inline(row_cells[c] if c < row_cells.size() else "")
+			var aligned := _wrap_table_align(cell_txt, aligns[c])
+			out.append("[cell bg=%s border=#2a3342 padding=8,4,8,4]%s[/cell]" % [bg_hex, aligned])
+		row_num += 1
+		idx += 1
+
+	out.append("[/table]")
+	return {"bbcode": "".join(out), "next_index": idx}
+
+
+static func _wrap_table_align(bbcode: String, align: String) -> String:
+	if align == "center":
+		return "[center]%s[/center]" % bbcode
+	if align == "right":
+		return "[right]%s[/right]" % bbcode
+	return bbcode
+
+
+static func _split_table_row(line: String) -> Array[String]:
+	var s := line.strip_edges()
+	if s.begins_with("|"):
+		s = s.substr(1)
+	if s.ends_with("|") and not s.ends_with("\\|"):
+		s = s.substr(0, s.length() - 1)
+	var cells: Array[String] = []
+	var cur := ""
+	var in_ticks := false
+	var i := 0
+	while i < s.length():
+		var ch := s.substr(i, 1)
+		if ch == "\\" and i + 1 < s.length() and s.substr(i + 1, 1) == "|":
+			cur += "|"
+			i += 2
+			continue
+		if ch == "`":
+			in_ticks = not in_ticks
+			cur += ch
+		elif ch == "|" and not in_ticks:
+			cells.append(cur.strip_edges())
+			cur = ""
+		else:
+			cur += ch
+		i += 1
+	cells.append(cur.strip_edges())
+	return cells
+
+
 static func _ensure_regexes() -> void:
 	if _link_regex != null:
 		return
 	_link_regex = RegEx.new()
-	_link_regex.compile("\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)")
+	_link_regex.compile("\\[([^\\]\\n]+)\\]\\(((?:[^()\\s]+|\\([^()\\s]*\\))+)\\)")
+	_autolink_regex = RegEx.new()
+	_autolink_regex.compile("<(https?://[^>\\s]+)>")
 	_bold_italic_regex = RegEx.new()
 	_bold_italic_regex.compile("\\*\\*\\*([^\\n]+?)\\*\\*\\*")
 	_bold_regex = RegEx.new()
@@ -230,3 +363,5 @@ static func _ensure_regexes() -> void:
 	_ol_regex.compile("^(\\s*)(\\d+)\\.\\s+(.*)$")
 	_hr_regex = RegEx.new()
 	_hr_regex.compile("^([-*_])(?:\\s*\\1){2,}$")
+	_table_sep_regex = RegEx.new()
+	_table_sep_regex.compile("^\\|?(?:\\s*:?-{3,}:?\\s*\\|)+\\s*(?::?-{3,}:?\\s*\\|?)?$")
