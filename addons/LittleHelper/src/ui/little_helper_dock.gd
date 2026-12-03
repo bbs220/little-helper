@@ -117,10 +117,10 @@ func _ready() -> void:
 	_connect_signals()
 	
 	settings_overlay.visible = false
-	_apply_panel_style()
 	_settings.setup_ui()
 	var form_layout: VBoxContainer = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout
 	_updater.setup_ui(form_layout, _icons)
+	_apply_panel_style()
 	_setup_usage_stats_ui()
 	_setup_attach_popup()
 	if is_instance_valid(prompt_input):
@@ -199,14 +199,56 @@ func _get_svg_icon(path: String, target_size: int = 16) -> Texture2D:
 	return _icons.get_svg_icon(path, target_size) if _icons else null
 
 
+func _make_recessed_scroll_style(bg: Color, dark_2: Color, border: Color, pad_h: int, pad_v: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg.lerp(dark_2, 0.72).darkened(0.45)
+	sb.border_color = Color(border.r, border.g, border.b, 0.42)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	return sb
+
+
+func _apply_elevated_input_styles(ctrl: Control, bg: Color, dark_1: Color, border: Color, accent: Color, pad_v: int = 5) -> void:
+	if not is_instance_valid(ctrl):
+		return
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg.lerp(dark_1, 0.18)
+	sb.border_color = Color(border.r, border.g, border.b, 0.60)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	var focus_sb := sb.duplicate()
+	focus_sb.border_color = Color(accent.r, accent.g, accent.b, 0.75)
+	ctrl.add_theme_stylebox_override("normal", sb)
+	ctrl.add_theme_stylebox_override("read_only", sb)
+	ctrl.add_theme_stylebox_override("focus", focus_sb)
+
+
 func _apply_panel_style() -> void:
-	var bg := Color(0.14, 0.16, 0.2, 1.0)
-	var border := Color(0.25, 0.28, 0.35, 1.0)
-	if Engine.is_editor_hint():
-		if has_theme_color("base_color", "Editor"):
-			bg = get_theme_color("base_color", "Editor")
-		if has_theme_color("separator_color", "Editor"):
-			border = get_theme_color("separator_color", "Editor")
+	var colors := _get_bubble_theme_colors()
+	var bg: Color = colors.get("bg", Color(0.14, 0.16, 0.20, 1.0))
+	var dark_1: Color = colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
+	var dark_2: Color = colors.get("dark_2", Color(0.11, 0.13, 0.16, 1.0))
+	var border: Color = colors.get("border", Color(0.25, 0.28, 0.35, 1.0))
+	var accent: Color = colors.get("accent", Color(0.35, 0.62, 0.95, 1.0))
+	
+	if is_instance_valid(chat_scroll):
+		chat_scroll.add_theme_stylebox_override("panel", _make_recessed_scroll_style(bg, dark_2, border, 6, 8))
+	
+	var settings_scroll := $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll as ScrollContainer
+	if is_instance_valid(settings_scroll):
+		settings_scroll.add_theme_stylebox_override("panel", _make_recessed_scroll_style(bg, dark_2, border, 8, 8))
+	
+	_apply_elevated_input_styles(prompt_input, bg, dark_1, border, accent, 6)
+	for input_ctrl in [model_input, api_key_input, endpoint_input, mcp_port_input, custom_instructions_edit, mcp_snippet]:
+		_apply_elevated_input_styles(input_ctrl, bg, dark_1, border, accent, 5)
 	
 	if is_instance_valid(settings_panel):
 		var sb := StyleBoxFlat.new()
@@ -231,18 +273,6 @@ func _apply_panel_style() -> void:
 	
 	if is_instance_valid(autocomplete_list):
 		autocomplete_list.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	
-	if is_instance_valid(mcp_snippet):
-		var snip_sb := StyleBoxFlat.new()
-		snip_sb.bg_color = Color(0.1, 0.12, 0.15, 1.0)
-		snip_sb.border_width_left = 1
-		snip_sb.border_width_top = 1
-		snip_sb.border_width_right = 1
-		snip_sb.border_width_bottom = 1
-		snip_sb.border_color = border
-		snip_sb.set_content_margin_all(6)
-		mcp_snippet.add_theme_stylebox_override("normal", snip_sb)
-		mcp_snippet.add_theme_stylebox_override("read_only", snip_sb)
 
 
 func _update_button_icons() -> void:
@@ -862,7 +892,7 @@ func _get_chat_avail_width() -> float:
 		w = size.x
 	if w <= 0.0:
 		w = 340.0
-	return maxf(w - 14.0, 180.0)
+	return maxf(w - 24.0, 180.0)
 
 
 func _get_bubble_theme_colors() -> Dictionary:
