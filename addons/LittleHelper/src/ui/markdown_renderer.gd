@@ -39,8 +39,12 @@ static func render_segments(md_text: String, start_block_idx: int = 0) -> Dictio
 			if trimmed.begins_with("```") or trimmed.begins_with("~~~"):
 				_flush_prose_segment(prose_lines, segments)
 				in_fence = true
-				fence_marker = trimmed.substr(0, 3)
-				fence_lang = trimmed.substr(3).strip_edges()
+				var ch := trimmed.substr(0, 1)
+				var run_len := 3
+				while run_len < trimmed.length() and trimmed.substr(run_len, 1) == ch:
+					run_len += 1
+				fence_marker = ch.repeat(run_len)
+				fence_lang = trimmed.substr(run_len).strip_edges()
 				fence_lines.clear()
 				i += 1
 				continue
@@ -51,7 +55,7 @@ static func render_segments(md_text: String, start_block_idx: int = 0) -> Dictio
 				continue
 			prose_lines.append(_render_block_line(line))
 		else:
-			if trimmed.begins_with(fence_marker):
+			if trimmed.begins_with(fence_marker) and trimmed.substr(fence_marker.length()).strip_edges().is_empty():
 				_append_code_segment(fence_lang, fence_lines, start_block_idx, code_blocks, segments)
 				in_fence = false
 				fence_lang = ""
@@ -241,9 +245,9 @@ static func _apply_emphasis(escaped_text: String) -> String:
 	var res := escaped_text
 	res = _bold_italic_regex.sub(res, "[b][i]$1[/i][/b]", true)
 	res = _bold_regex.sub(res, "[b]$1[/b]", true)
-	res = _bold_under_regex.sub(res, "$1[b]$2[/b]", true)
+	res = _bold_under_regex.sub(res, "[b]$1[/b]", true)
 	res = _italic_star_regex.sub(res, "[i]$1[/i]", true)
-	res = _italic_under_regex.sub(res, "$1[i]$2[/i]", true)
+	res = _italic_under_regex.sub(res, "[i]$1[/i]", true)
 	res = _strike_regex.sub(res, "[s]$1[/s]", true)
 	return res
 
@@ -344,15 +348,15 @@ static func _ensure_regexes() -> void:
 	_autolink_regex = RegEx.new()
 	_autolink_regex.compile("<(https?://[^>\\s]+)>")
 	_bold_italic_regex = RegEx.new()
-	_bold_italic_regex.compile("\\*\\*\\*([^\\n]+?)\\*\\*\\*")
+	_bold_italic_regex.compile("(?:\\*\\*\\*|___)([^\\n]+?)(?:\\*\\*\\*|___)")
 	_bold_regex = RegEx.new()
 	_bold_regex.compile("\\*\\*(?!\\*)([^\\n]+?)(?<!\\*)\\*\\*")
 	_bold_under_regex = RegEx.new()
-	_bold_under_regex.compile("(^|[\\s(])__(?!\\s)([^_\\n]+?)(?<!\\s)__(?=$|[\\s.,:;!?)])")
+	_bold_under_regex.compile("(?<![A-Za-z0-9_])__(?!\\s|_)([^\\n]+?)(?<!\\s|_)__(?![A-Za-z0-9_])")
 	_italic_star_regex = RegEx.new()
 	_italic_star_regex.compile("(?<!\\*)\\*(?!\\s)([^\\*\\n]+?)(?<!\\s)\\*(?!\\*)")
 	_italic_under_regex = RegEx.new()
-	_italic_under_regex.compile("(^|[\\s(])_(?!\\s)([^_\\n]+?)(?<!\\s)_(?=$|[\\s.,:;!?)])")
+	_italic_under_regex.compile("(?<![A-Za-z0-9_])_(?!\\s|_)([^_\\n]+?)(?<!\\s|_)_(?![A-Za-z0-9_])")
 	_strike_regex = RegEx.new()
 	_strike_regex.compile("~~([^\\n]+?)~~")
 	_heading_regex = RegEx.new()
