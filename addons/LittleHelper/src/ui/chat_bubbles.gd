@@ -4,6 +4,8 @@ extends RefCounted
 ## Builds left-aligned AI cards, right-aligned user bubbles, and centered system notice rows for ChatScroll/MessageList.
 
 const IconLoader = preload("res://addons/LittleHelper/src/ui/icon_loader.gd")
+const AgentWidgets = preload("res://addons/LittleHelper/src/ui/agent_widgets.gd")
+const CodeCardBuilder = preload("res://addons/LittleHelper/src/ui/code_card_builder.gd")
 const MASCOT_ICON_PATH := "res://addons/LittleHelper/icon.svg"
 const _MONTH_NAMES := ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
@@ -170,7 +172,7 @@ static func create_streaming_ai_row(theme_colors: Dictionary, meta_cb: Callable,
 	if show_thinking:
 		col.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	
-	var dots_row := _create_thinking_dots_row(theme_colors)
+	var dots_row := AgentWidgets.create_thinking_dots_row(theme_colors)
 	dots_row.visible = show_thinking
 	vbox.add_child(dots_row)
 	
@@ -194,286 +196,31 @@ static func create_streaming_ai_row(theme_colors: Dictionary, meta_cb: Callable,
 
 
 static func create_thinking_block(thinking_text: String, theme_colors: Dictionary, expanded: bool = false) -> Dictionary:
-	return _create_collapsible_block(
-		"ThinkingBlock",
-		"ThinkingToggle",
-		"ThinkingPanel",
-		"ThinkingRTL",
-		"Thinking",
-		thinking_text.strip_edges().replace("[", "[lb]"),
-		theme_colors,
-		expanded,
-		Color(0.60, 0.72, 0.86, 0.85),
-		Color(0.72, 0.78, 0.86, 0.88)
-	)
+	return AgentWidgets.create_thinking_block(thinking_text, theme_colors, expanded)
 
 
 static func create_tools_log_block(summaries: Array[String], theme_colors: Dictionary, expanded: bool = false) -> Dictionary:
-	var title := "Tools (%d)" % summaries.size() if not summaries.is_empty() else "Tools"
-	var ui := _create_collapsible_block(
-		"ToolsLogBlock",
-		"ToolsLogToggle",
-		"ToolsLogPanel",
-		"ToolsLogRTL",
-		title,
-		format_tool_summaries_bbcode(summaries),
-		theme_colors,
-		expanded,
-		Color(0.56, 0.82, 0.70, 0.90),
-		Color(0.76, 0.84, 0.90, 0.92)
-	)
-	return ui
+	return AgentWidgets.create_tools_log_block(summaries, theme_colors, expanded)
 
 
 static func format_tool_summaries_bbcode(summaries: Array[String]) -> String:
-	var lines: Array[String] = []
-	for s in summaries:
-		var esc := s.replace("[", "[lb]")
-		if esc.begins_with("✓"):
-			lines.append("[color=#77dd99]%s[/color]" % esc)
-		elif esc.begins_with("✗"):
-			lines.append("[color=#ff7777]%s[/color]" % esc)
-		elif esc.begins_with("⊘"):
-			lines.append("[color=#99a4b4]%s[/color]" % esc)
-		else:
-			lines.append("[color=#ffcc66]%s[/color]" % esc)
-	return "\n".join(lines)
-
-
-static func _create_collapsible_block(
-	box_name: String,
-	toggle_name: String,
-	panel_name: String,
-	rtl_name: String,
-	label_base: String,
-	bbcode_body: String,
-	theme_colors: Dictionary,
-	expanded: bool,
-	toggle_color: Color,
-	body_color: Color
-) -> Dictionary:
-	var box := VBoxContainer.new()
-	box.name = box_name
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 3)
-	
-	var border: Color = theme_colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
-	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
-	var dark_2: Color = theme_colors.get("dark_2", Color(0.11, 0.13, 0.16, 1.0))
-	
-	var toggle_btn := Button.new()
-	toggle_btn.name = toggle_name
-	toggle_btn.flat = true
-	toggle_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	toggle_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	toggle_btn.add_theme_font_size_override("font_size", 11)
-	toggle_btn.add_theme_color_override("font_color", toggle_color)
-	toggle_btn.add_theme_color_override("font_hover_color", Color(0.85, 0.94, 1.0, 1.0))
-	toggle_btn.add_theme_color_override("font_pressed_color", Color.WHITE)
-	var pad := StyleBoxEmpty.new()
-	pad.content_margin_left = 2
-	pad.content_margin_right = 6
-	pad.content_margin_top = 1
-	pad.content_margin_bottom = 1
-	toggle_btn.add_theme_stylebox_override("normal", pad)
-	toggle_btn.add_theme_stylebox_override("hover", pad)
-	toggle_btn.add_theme_stylebox_override("pressed", pad)
-	toggle_btn.add_theme_stylebox_override("focus", pad)
-	toggle_btn.set_meta("label_base", label_base)
-	toggle_btn.set_meta("user_toggled", false)
-	box.add_child(toggle_btn)
-	
-	var panel := PanelContainer.new()
-	panel.name = panel_name
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg.lerp(dark_2, 0.52)
-	sb.border_color = Color(border.r, border.g, border.b, 0.55)
-	sb.border_width_left = 2
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 8
-	sb.content_margin_right = 8
-	sb.content_margin_top = 5
-	sb.content_margin_bottom = 5
-	panel.add_theme_stylebox_override("panel", sb)
-	box.add_child(panel)
-	
-	var rtl := RichTextLabel.new()
-	rtl.name = rtl_name
-	rtl.bbcode_enabled = true
-	rtl.fit_content = true
-	rtl.scroll_active = false
-	rtl.selection_enabled = true
-	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	rtl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rtl.add_theme_font_size_override("normal_font_size", 12)
-	rtl.add_theme_color_override("default_color", body_color)
-	rtl.add_theme_constant_override("line_separation", 2)
-	rtl.text = bbcode_body
-	panel.add_child(rtl)
-	
-	var ui := {"container": box, "toggle": toggle_btn, "panel": panel, "rtl": rtl}
-	set_thinking_block_expanded(ui, expanded)
-	toggle_btn.pressed.connect(func():
-		toggle_btn.set_meta("user_toggled", true)
-		var next_open := not panel.visible
-		set_thinking_block_expanded(ui, next_open)
-	)
-	return ui
+	return AgentWidgets.format_tool_summaries_bbcode(summaries)
 
 
 static func create_tool_confirmation_card(tool_name: String, summary: String, args: Dictionary, is_high_risk: bool, theme_colors: Dictionary, resolve_cb: Callable) -> PanelContainer:
-	var card := PanelContainer.new()
-	card.name = "ToolConfirmCard"
-	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
-	var dark_2: Color = theme_colors.get("dark_2", Color(0.11, 0.13, 0.16, 1.0))
-	var accent: Color = theme_colors.get("accent", Color(0.35, 0.62, 0.95, 1.0))
-	var warn_col := Color(0.95, 0.65, 0.28, 0.85) if is_high_risk else Color(accent.r, accent.g, accent.b, 0.72)
-	
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg.lerp(dark_2, 0.55)
-	sb.border_color = warn_col
-	sb.set_border_width_all(1)
-	sb.border_width_left = 3
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 9
-	sb.content_margin_right = 9
-	sb.content_margin_top = 7
-	sb.content_margin_bottom = 7
-	card.add_theme_stylebox_override("panel", sb)
-	
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 5)
-	card.add_child(vbox)
-	
-	var title := Label.new()
-	title.text = ("Confirm Code / Destructive Action: %s" % tool_name) if is_high_risk else ("Confirm Editor Action: %s" % tool_name)
-	title.add_theme_font_size_override("font_size", 12)
-	title.add_theme_color_override("font_color", Color(1.0, 0.80, 0.45, 0.98) if is_high_risk else Color(0.75, 0.90, 1.0, 0.98))
-	vbox.add_child(title)
-	
-	var desc := RichTextLabel.new()
-	desc.bbcode_enabled = true
-	desc.fit_content = true
-	desc.scroll_active = false
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.add_theme_font_size_override("normal_font_size", 11)
-	var args_str := JSON.stringify(args, "  ")
-	if args_str.length() > 240:
-		args_str = args_str.substr(0, 237) + "..."
-	desc.text = "[b]%s[/b]\n[color=#9aa7b8][code]%s[/code][/color]" % [summary.replace("[", "[lb]"), args_str.replace("[", "[lb]")]
-	vbox.add_child(desc)
-	
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 6)
-	vbox.add_child(btn_row)
-	
-	var allow_btn := Button.new()
-	allow_btn.name = "AllowToolBtn"
-	allow_btn.text = "Allow"
-	allow_btn.add_theme_font_size_override("font_size", 11)
-	allow_btn.add_theme_color_override("font_color", Color(0.55, 0.95, 0.65, 1.0))
-	allow_btn.pressed.connect(func(): resolve_cb.call(true, false))
-	btn_row.add_child(allow_btn)
-	
-	var allow_all_btn := Button.new()
-	allow_all_btn.name = "AllowAllToolsBtn"
-	allow_all_btn.text = "Allow All (Turn)"
-	allow_all_btn.add_theme_font_size_override("font_size", 11)
-	allow_all_btn.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0, 1.0))
-	allow_all_btn.pressed.connect(func(): resolve_cb.call(true, true))
-	btn_row.add_child(allow_all_btn)
-	
-	var deny_btn := Button.new()
-	deny_btn.name = "DenyToolBtn"
-	deny_btn.text = "Deny"
-	deny_btn.add_theme_font_size_override("font_size", 11)
-	deny_btn.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55, 1.0))
-	deny_btn.pressed.connect(func(): resolve_cb.call(false, false))
-	btn_row.add_child(deny_btn)
-	
-	return card
+	return AgentWidgets.create_tool_confirmation_card(tool_name, summary, args, is_high_risk, theme_colors, resolve_cb)
 
 
 static func set_thinking_block_expanded(think_ui: Dictionary, expanded: bool, title_override: String = "") -> void:
-	var panel = think_ui.get("panel", null)
-	var toggle_btn = think_ui.get("toggle", null)
-	if is_instance_valid(panel):
-		panel.visible = expanded
-	if is_instance_valid(toggle_btn):
-		var base := str(toggle_btn.get_meta("label_base", "Thinking"))
-		if not title_override.is_empty():
-			base = title_override
-			toggle_btn.set_meta("label_base", base)
-		toggle_btn.text = "%s %s" % ["▾" if expanded else "▸", base]
-
-
-static func _create_thinking_dots_row(theme_colors: Dictionary) -> HBoxContainer:
-	var dots_row := HBoxContainer.new()
-	dots_row.name = "ThinkingDots"
-	dots_row.add_theme_constant_override("separation", 5)
-	dots_row.custom_minimum_size = Vector2(0, 18)
-	dots_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	dots_row.tooltip_text = "Thinking..."
-	
-	var accent: Color = theme_colors.get("accent", Color(0.45, 0.80, 0.98, 1.0))
-	var dot_color := Color(accent.r, accent.g, accent.b, 0.92).lerp(Color(0.85, 0.92, 1.0, 0.92), 0.35)
-	var dot_style := StyleBoxFlat.new()
-	dot_style.bg_color = dot_color
-	dot_style.set_corner_radius_all(4)
-	
-	var dot_nodes: Array[Panel] = []
-	for i in range(3):
-		var slot := Control.new()
-		slot.name = "DotSlot_%d" % i
-		slot.custom_minimum_size = Vector2(7, 16)
-		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		
-		var dot := Panel.new()
-		dot.name = "Dot_%d" % i
-		dot.size = Vector2(6, 6)
-		dot.position = Vector2(0, 7)
-		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		dot.add_theme_stylebox_override("panel", dot_style)
-		dot.modulate.a = 0.45
-		slot.add_child(dot)
-		dots_row.add_child(slot)
-		dot_nodes.append(dot)
-	
-	dots_row.set_meta("dot_nodes", dot_nodes)
-	return dots_row
+	AgentWidgets.set_thinking_block_expanded(think_ui, expanded, title_override)
 
 
 static func start_thinking_wave(dots_row: Control) -> Tween:
-	if not is_instance_valid(dots_row) or not dots_row.is_inside_tree():
-		return null
-	stop_thinking_wave(dots_row)
-	var dot_nodes: Array = dots_row.get_meta("dot_nodes", [])
-	if dot_nodes.is_empty():
-		return null
-	var tw := dots_row.create_tween().set_loops()
-	tw.tween_method(func(phase: float):
-		for i in range(dot_nodes.size()):
-			var dot: Control = dot_nodes[i]
-			if not is_instance_valid(dot):
-				return
-			var wave := sin(phase - float(i) * 0.95)
-			var lift := maxf(wave, 0.0)
-			dot.position.y = 7.0 - lift * 5.0
-			dot.modulate.a = 0.45 + lift * 0.55
-	, 0.0, TAU, 1.05)
-	dots_row.set_meta("wave_tween", tw)
-	return tw
+	return AgentWidgets.start_thinking_wave(dots_row)
 
 
 static func stop_thinking_wave(dots_row: Control) -> void:
-	if not is_instance_valid(dots_row) or not dots_row.has_meta("wave_tween"):
-		return
-	var tw = dots_row.get_meta("wave_tween")
-	if tw is Tween and tw.is_valid():
-		tw.kill()
-	dots_row.remove_meta("wave_tween")
+	AgentWidgets.stop_thinking_wave(dots_row)
 
 
 static func _create_ai_shell(row_name: String, theme_colors: Dictionary) -> Dictionary:
@@ -544,7 +291,7 @@ static func _create_ai_row(
 	if not segments.is_empty():
 		for seg in segments:
 			if str(seg.get("type", "")) == "code":
-				vbox.add_child(_make_code_card(
+				vbox.add_child(CodeCardBuilder.make_code_card(
 					str(seg.get("lang", "")),
 					str(seg.get("code", "")),
 					int(seg.get("block_idx", 0)),
@@ -638,183 +385,6 @@ static func _make_starter_chips(theme_colors: Dictionary, icons: RefCounted, sta
 		flow.add_child(btn)
 	
 	return flow
-
-
-static func _make_code_card(
-	lang: String,
-	code: String,
-	block_idx: int,
-	theme_colors: Dictionary,
-	icons: RefCounted,
-	meta_cb: Callable
-) -> PanelContainer:
-	var dark_1: Color = theme_colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
-	var dark_2: Color = theme_colors.get("dark_2", Color(0.11, 0.13, 0.16, 1.0))
-	var border: Color = theme_colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
-	var code_font: Font = theme_colors.get("code_font", null)
-	
-	var card := PanelContainer.new()
-	card.name = "CodeCard_%d" % block_idx
-	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var card_sb := StyleBoxFlat.new()
-	card_sb.bg_color = dark_2
-	card_sb.border_color = border
-	card_sb.set_border_width_all(1)
-	card_sb.set_corner_radius_all(6)
-	card_sb.set_content_margin_all(0)
-	card.add_theme_stylebox_override("panel", card_sb)
-	
-	var card_vbox := VBoxContainer.new()
-	card_vbox.add_theme_constant_override("separation", 0)
-	card.add_child(card_vbox)
-	
-	var header_panel := PanelContainer.new()
-	var hdr_sb := StyleBoxFlat.new()
-	hdr_sb.bg_color = dark_1
-	hdr_sb.border_color = border
-	hdr_sb.border_width_bottom = 1
-	hdr_sb.corner_radius_top_left = 5
-	hdr_sb.corner_radius_top_right = 5
-	hdr_sb.content_margin_left = 10
-	hdr_sb.content_margin_right = 6
-	hdr_sb.content_margin_top = 3
-	hdr_sb.content_margin_bottom = 3
-	header_panel.add_theme_stylebox_override("panel", hdr_sb)
-	card_vbox.add_child(header_panel)
-	
-	var hdr_hbox := HBoxContainer.new()
-	hdr_hbox.add_theme_constant_override("separation", 4)
-	header_panel.add_child(hdr_hbox)
-	
-	var lang_lbl := Label.new()
-	lang_lbl.text = lang if not lang.is_empty() else "code"
-	lang_lbl.add_theme_font_size_override("font_size", 11)
-	lang_lbl.add_theme_color_override("font_color", Color(0.62, 0.72, 0.84, 0.90))
-	hdr_hbox.add_child(lang_lbl)
-	
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hdr_hbox.add_child(spacer)
-	
-	if meta_cb.is_valid():
-		hdr_hbox.add_child(_make_code_header_button("Copy", "Copy snippet", IconLoader.COPY_SVG, Color(0.68, 0.82, 0.98), icons, func(): meta_cb.call("copy:%d" % block_idx)))
-		hdr_hbox.add_child(_make_code_header_button("Apply", "Preview diff & apply to active script", "", Color(0.45, 0.92, 0.65), icons, func(): meta_cb.call("apply:%d" % block_idx)))
-		hdr_hbox.add_child(_make_code_header_button("Save", "Save as new .gd script", "", Color(1.0, 0.80, 0.45), icons, func(): meta_cb.call("new_script:%d" % block_idx)))
-	
-	var code_edit := CodeEdit.new()
-	code_edit.name = "CodeView"
-	code_edit.editable = false
-	code_edit.text = code
-	code_edit.wrap_mode = TextEdit.LINE_WRAPPING_NONE
-	code_edit.highlight_current_line = false
-	code_edit.draw_tabs = false
-	code_edit.draw_spaces = false
-	code_edit.gutters_draw_line_numbers = false
-	code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var line_cnt := code.split("\n").size()
-	if line_cnt > 16:
-		code_edit.scroll_fit_content_height = false
-		code_edit.custom_minimum_size.y = 250.0
-	else:
-		code_edit.scroll_fit_content_height = true
-	
-	var code_sb := StyleBoxEmpty.new()
-	code_sb.content_margin_left = 10
-	code_sb.content_margin_right = 10
-	code_sb.content_margin_top = 8
-	code_sb.content_margin_bottom = 8
-	code_edit.add_theme_stylebox_override("normal", code_sb)
-	code_edit.add_theme_stylebox_override("focus", code_sb)
-	code_edit.add_theme_stylebox_override("read_only", code_sb)
-	if code_font:
-		code_edit.add_theme_font_override("font", code_font)
-	code_edit.add_theme_font_size_override("font_size", 12)
-	code_edit.add_theme_color_override("font_readonly_color", Color(0.86, 0.90, 0.96, 1.0))
-	code_edit.syntax_highlighter = _make_gdscript_highlighter()
-	card_vbox.add_child(code_edit)
-	return card
-
-
-static func _make_code_header_button(label: String, tooltip: String, svg_path: String, tint: Color, icons: RefCounted, pressed_cb: Callable) -> Button:
-	var btn := Button.new()
-	btn.text = label
-	btn.flat = true
-	btn.tooltip_text = tooltip
-	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	btn.add_theme_font_size_override("font_size", 11)
-	btn.add_theme_color_override("font_color", tint)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("icon_normal_color", tint)
-	btn.add_theme_color_override("icon_hover_color", Color.WHITE)
-	var pad := StyleBoxEmpty.new()
-	pad.content_margin_left = 5
-	pad.content_margin_right = 5
-	pad.content_margin_top = 1
-	pad.content_margin_bottom = 1
-	var hover_sb := StyleBoxFlat.new()
-	hover_sb.bg_color = Color(1.0, 1.0, 1.0, 0.10)
-	hover_sb.set_corner_radius_all(4)
-	hover_sb.content_margin_left = 5
-	hover_sb.content_margin_right = 5
-	hover_sb.content_margin_top = 1
-	hover_sb.content_margin_bottom = 1
-	btn.add_theme_stylebox_override("normal", pad)
-	btn.add_theme_stylebox_override("focus", pad)
-	btn.add_theme_stylebox_override("hover", hover_sb)
-	btn.add_theme_stylebox_override("pressed", hover_sb)
-	if not svg_path.is_empty() and icons and icons.has_method("get_svg_icon"):
-		var tex: Texture2D = icons.get_svg_icon(svg_path, 11)
-		if tex:
-			btn.icon = tex
-	btn.pressed.connect(pressed_cb)
-	return btn
-
-
-static func _make_gdscript_highlighter() -> CodeHighlighter:
-	var hl := CodeHighlighter.new()
-	var kw_col := Color(1.0, 0.44, 0.52)
-	var ctrl_col := Color(1.0, 0.55, 0.80)
-	var str_col := Color(1.0, 0.93, 0.63)
-	var com_col := Color(0.55, 0.60, 0.68)
-	var num_col := Color(0.63, 1.0, 0.88)
-	var sym_col := Color(0.67, 0.79, 1.0)
-	var fn_col := Color(0.34, 0.70, 1.0)
-	var type_col := Color(0.26, 1.0, 0.76)
-	if Engine.is_editor_hint() and EditorInterface != null:
-		var es := EditorInterface.get_editor_settings()
-		if es:
-			kw_col = _editor_hl_color(es, "text_editor/theme/highlighting/keyword_color", kw_col)
-			ctrl_col = _editor_hl_color(es, "text_editor/theme/highlighting/control_flow_keyword_color", ctrl_col)
-			str_col = _editor_hl_color(es, "text_editor/theme/highlighting/string_color", str_col)
-			com_col = _editor_hl_color(es, "text_editor/theme/highlighting/comment_color", com_col)
-			num_col = _editor_hl_color(es, "text_editor/theme/highlighting/number_color", num_col)
-			sym_col = _editor_hl_color(es, "text_editor/theme/highlighting/symbol_color", sym_col)
-			fn_col = _editor_hl_color(es, "text_editor/theme/highlighting/function_color", fn_col)
-			type_col = _editor_hl_color(es, "text_editor/theme/highlighting/engine_type_color", type_col)
-	
-	hl.number_color = num_col
-	hl.symbol_color = sym_col
-	hl.function_color = fn_col
-	hl.member_variable_color = Color(0.74, 0.86, 1.0)
-	for kw in ["extends", "class_name", "func", "var", "const", "signal", "enum", "static", "true", "false", "null", "self", "super", "and", "or", "not", "in", "is", "as"]:
-		hl.add_keyword_color(kw, kw_col)
-	for ctrl in ["if", "elif", "else", "for", "while", "match", "break", "continue", "return", "pass", "await"]:
-		hl.add_keyword_color(ctrl, ctrl_col)
-	for tp in ["void", "int", "float", "bool", "String", "Vector2", "Vector3", "Color", "Node", "Control", "Node2D", "Node3D", "CharacterBody2D", "CharacterBody3D", "Array", "Dictionary"]:
-		hl.add_keyword_color(tp, type_col)
-	hl.add_color_region("\"", "\"", str_col)
-	hl.add_color_region("'", "'", str_col)
-	hl.add_color_region("#", "", com_col, true)
-	return hl
-
-
-static func _editor_hl_color(es: Variant, key: String, fallback: Color) -> Color:
-	if es and es.has_setting(key):
-		var val = es.get_setting(key)
-		if val is Color:
-			return val
-	return fallback
 
 
 static func _create_notice_row(formatted_body: String, raw_plain: String, avail_width: float, theme_colors: Dictionary, meta_cb: Callable) -> HBoxContainer:
