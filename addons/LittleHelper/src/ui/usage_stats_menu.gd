@@ -34,6 +34,8 @@ func setup(
 	_usage_stats_button = Button.new()
 	_usage_stats_button.name = "UsageStatsButton"
 	_usage_stats_button.flat = true
+	_usage_stats_button.custom_minimum_size = Vector2(0, 28)
+	_usage_stats_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_usage_stats_button.text = "0 tok"
 	_usage_stats_button.tooltip_text = "View token consumption & chat context stats"
 	_usage_stats_button.add_theme_color_override("font_color", Color(0.65, 0.85, 0.75))

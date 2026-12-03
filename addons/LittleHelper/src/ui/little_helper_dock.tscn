@@ -106,17 +106,22 @@ metadata/_edit_lock_ = true
 [node name="HeaderBox" type="HBoxContainer" parent="VBoxContainer" unique_id=681410847]
 layout_mode = 2
 size_flags_horizontal = 17
+theme_override_constants/separation = 6
 metadata/_edit_lock_ = true
 
 [node name="SettingsButton" type="Button" parent="VBoxContainer/HeaderBox" unique_id=1849182012]
+custom_minimum_size = Vector2(28, 28)
 layout_mode = 2
+size_flags_vertical = 4
 tooltip_text = "Settings"
 icon = SubResource("ImageTexture_c088l")
 flat = true
+icon_alignment = 1
 metadata/_edit_lock_ = true
 
 [node name="StatusBox" type="HBoxContainer" parent="VBoxContainer/HeaderBox" unique_id=1237009162]
 layout_mode = 2
+size_flags_vertical = 4
 theme_override_constants/separation = 6
 metadata/_edit_lock_ = true
 
@@ -140,7 +145,9 @@ size_flags_horizontal = 3
 metadata/_edit_lock_ = true
 
 [node name="ClearButton" type="Button" parent="VBoxContainer/HeaderBox" unique_id=1555812603]
+custom_minimum_size = Vector2(0, 28)
 layout_mode = 2
+size_flags_vertical = 4
 text = "Clear"
 icon = SubResource("ImageTexture_utd0q")
 metadata/_edit_lock_ = true
@@ -180,14 +187,17 @@ metadata/_edit_lock_ = true
 
 [node name="InputBox" type="HBoxContainer" parent="VBoxContainer" unique_id=894434564]
 layout_mode = 2
+theme_override_constants/separation = 6
 metadata/_edit_lock_ = true
 
 [node name="AttachButton" type="Button" parent="VBoxContainer/InputBox" unique_id=1628394012]
+custom_minimum_size = Vector2(34, 34)
 layout_mode = 2
 size_flags_vertical = 8
 tooltip_text = "Attach Context (@) or Actions (/)"
 text = "+"
 flat = true
+icon_alignment = 1
 metadata/_edit_lock_ = true
 
 [node name="PromptInput" type="TextEdit" parent="VBoxContainer/InputBox" unique_id=872028880]
@@ -201,6 +211,7 @@ scroll_fit_content_height = true
 metadata/_edit_lock_ = true
 
 [node name="SendButton" type="Button" parent="VBoxContainer/InputBox" unique_id=1450366983]
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_vertical = 8
 text = "Send"
@@ -358,7 +369,7 @@ metadata/_edit_lock_ = true
 [node name="McpSection" type="VBoxContainer" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout" unique_id=987123460]
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 10
 metadata/_edit_lock_ = true
 
 [node name="McpPortBox" type="HBoxContainer" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123463]
@@ -389,7 +400,7 @@ autowrap_mode = 3
 metadata/_edit_lock_ = true
 
 [node name="McpSnippet" type="TextEdit" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123468]
-custom_minimum_size = Vector2(0, 95)
+custom_minimum_size = Vector2(0, 220)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBoxFlat_537yw")
 theme_override_styles/read_only = SubResource("StyleBoxFlat_537yw")
@@ -408,7 +419,7 @@ text = "{
 }"
 editable = false
 wrap_mode = 1
-scroll_vertical = 9.925925925925926
+scroll_fit_content_height = true
 metadata/_edit_lock_ = true
 
 [node name="CopyConfigButton" type="Button" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123470]
