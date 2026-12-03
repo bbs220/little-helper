@@ -53,23 +53,23 @@ const DockSettings = preload("res://addons/LittleHelper/src/ui/dock_settings.gd"
 const PluginUpdater = preload("res://addons/LittleHelper/src/core/plugin_updater.gd")
 const ChatBubbles = preload("res://addons/LittleHelper/src/ui/chat_bubbles.gd")
 const MarkdownRenderer = preload("res://addons/LittleHelper/src/ui/markdown_renderer.gd")
+const DockTheme = preload("res://addons/LittleHelper/src/ui/dock_theme.gd")
+const PromptComposer = preload("res://addons/LittleHelper/src/ui/prompt_composer.gd")
+const ScriptApplyHelper = preload("res://addons/LittleHelper/src/ui/script_apply_helper.gd")
+const UsageStatsMenu = preload("res://addons/LittleHelper/src/ui/usage_stats_menu.gd")
 
 var _icons = null
 var _settings = null
 var _updater: Node = null
 var _llm_client: Node = null
+var _composer = null
+var _script_apply = null
+var _usage_stats = null
 
 var _is_busy: bool = false
 var _spin_tween: Tween = null
-var _attach_popup: PopupMenu = null
-var _file_dialog: FileDialog = null
-var _apply_diff_dialog: ConfirmationDialog = null
-var _apply_diff_label: RichTextLabel = null
-var _pending_script_apply: Dictionary = {}
-var _script_backups: Array[Dictionary] = []
 var _code_blocks: Array[String] = []
 var _chat_turns: Array[Dictionary] = []
-var _attached_contexts: Array[String] = []
 var _active_prompt_text: String = ""
 var _active_prompt_attachments: Array[String] = []
 var _active_prompt_hist_idx: int = -1
@@ -87,10 +87,6 @@ var _streaming_thinking: String = ""
 var _last_stream_render_msec: int = -1000
 var _last_think_render_msec: int = -1000
 const STREAM_RENDER_INTERVAL_MSEC := 65
-var _prompt_history: Array[String] = []
-var _prompt_history_idx: int = -1
-var _prompt_draft: String = ""
-var _is_navigating_history: bool = false
 
 var thinking_level_option: OptionButton = null
 var custom_instructions_edit: TextEdit = null
@@ -102,8 +98,6 @@ var _show_timestamps: bool = true
 var _timestamp_timer: Timer = null
 var _default_prompt_tooltip: String = ""
 var _default_attach_tooltip: String = ""
-var _usage_stats_button: Button = null
-var _usage_popup: PopupMenu = null
 
 
 func _ready() -> void:
@@ -125,18 +119,16 @@ func _ready() -> void:
 	_settings.setup_ui()
 	var form_layout: VBoxContainer = $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout
 	_updater.setup_ui(form_layout, _icons)
+	_composer = PromptComposer.new()
+	_composer.setup(self, prompt_input, autocomplete_box, autocomplete_list, context_chips_bar, attach_button, _icons, _on_prompt_submitted)
+	_script_apply = ScriptApplyHelper.new(self, func(bbcode: String): _append_message("LittleHelper", bbcode, false))
+	_usage_stats = UsageStatsMenu.new()
 	_apply_panel_style()
-	_setup_usage_stats_ui()
-	_setup_attach_popup()
 	if is_instance_valid(prompt_input):
 		_default_prompt_tooltip = prompt_input.tooltip_text
 	if is_instance_valid(attach_button):
 		_default_attach_tooltip = attach_button.tooltip_text
-	_settings.load_settings()
-	
-	_update_button_icons()
-	_hide_autocomplete()
-	
+
 	if not _llm_client:
 		_llm_client = LLMClient.new()
 		add_child(_llm_client)
@@ -149,9 +141,15 @@ func _ready() -> void:
 		_llm_client.request_failed.connect(_on_llm_error)
 		_llm_client.status_changed.connect(_on_llm_status_changed)
 		_llm_client.usage_updated.connect(_on_llm_usage_updated)
-	
+
+	_usage_stats.setup(self, $VBoxContainer/HeaderBox as HBoxContainer, clear_button, provider_option, model_input, _llm_client, _icons)
+	_settings.load_settings()
+
+	_update_button_icons()
+	_composer.hide_autocomplete()
+
 	_restore_chat_history()
-	_refresh_usage_display()
+	_usage_stats.refresh()
 	
 	_timestamp_timer = Timer.new()
 	_timestamp_timer.name = "TimestampRefreshTimer"
@@ -163,11 +161,11 @@ func _ready() -> void:
 
 func _connect_signals() -> void:
 	chat_scroll.resized.connect(_on_chat_scroll_resized)
-	attach_button.pressed.connect(_on_attach_button_pressed)
+	attach_button.pressed.connect(func(): _composer.on_attach_button_pressed())
 	send_button.pressed.connect(_on_send_pressed)
-	prompt_input.text_changed.connect(_on_prompt_text_changed)
-	prompt_input.gui_input.connect(_on_prompt_gui_input)
-	autocomplete_list.item_clicked.connect(_on_autocomplete_item_clicked)
+	prompt_input.text_changed.connect(func(): _composer.on_text_changed())
+	prompt_input.gui_input.connect(func(ev: InputEvent): _composer.on_gui_input(ev))
+	autocomplete_list.item_clicked.connect(func(idx: int, _pos: Vector2, _btn: int): _composer.on_autocomplete_item_clicked(idx))
 	clear_button.pressed.connect(_on_clear_pressed)
 	
 	settings_button.pressed.connect(func(): _settings.toggle_settings())
@@ -198,6 +196,11 @@ func _on_mode_selected(idx: int) -> void:
 		_settings.on_mode_selected(idx)
 
 
+func set_usage_stats_visible(vis: bool) -> void:
+	if _usage_stats:
+		_usage_stats.set_visible(vis)
+
+
 func _on_check_updates_pressed() -> void:
 	if is_instance_valid(_updater):
 		_updater.check_for_updates()
@@ -207,106 +210,36 @@ func _get_svg_icon(path: String, target_size: int = 16) -> Texture2D:
 	return _icons.get_svg_icon(path, target_size) if _icons else null
 
 
-func _make_recessed_scroll_style(bg: Color, dark_2: Color, border: Color, pad_h: int, pad_v: int) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg.lerp(dark_2, 0.72).darkened(0.45)
-	sb.border_color = Color(border.r, border.g, border.b, 0.42)
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = pad_h
-	sb.content_margin_right = pad_h
-	sb.content_margin_top = pad_v
-	sb.content_margin_bottom = pad_v
-	return sb
-
-
-func _apply_elevated_input_styles(ctrl: Control, bg: Color, dark_1: Color, border: Color, accent: Color, pad_v: int = 5) -> void:
-	if not is_instance_valid(ctrl):
-		return
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg.lerp(dark_1, 0.18)
-	sb.border_color = Color(border.r, border.g, border.b, 0.60)
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 8
-	sb.content_margin_right = 8
-	sb.content_margin_top = pad_v
-	sb.content_margin_bottom = pad_v
-	var focus_sb := sb.duplicate()
-	focus_sb.border_color = Color(accent.r, accent.g, accent.b, 0.75)
-	ctrl.add_theme_stylebox_override("normal", sb)
-	ctrl.add_theme_stylebox_override("read_only", sb)
-	ctrl.add_theme_stylebox_override("focus", focus_sb)
-
-
 func _apply_panel_style() -> void:
-	var colors := _get_bubble_theme_colors()
-	var bg: Color = colors.get("bg", Color(0.14, 0.16, 0.20, 1.0))
-	var dark_1: Color = colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
-	var dark_2: Color = colors.get("dark_2", Color(0.11, 0.13, 0.16, 1.0))
-	var border: Color = colors.get("border", Color(0.25, 0.28, 0.35, 1.0))
-	var accent: Color = colors.get("accent", Color(0.35, 0.62, 0.95, 1.0))
-	
-	if is_instance_valid(chat_scroll):
-		chat_scroll.add_theme_stylebox_override("panel", _make_recessed_scroll_style(bg, dark_2, border, 6, 8))
-	
 	var settings_scroll := $SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll as ScrollContainer
-	if is_instance_valid(settings_scroll):
-		settings_scroll.add_theme_stylebox_override("panel", _make_recessed_scroll_style(bg, dark_2, border, 8, 8))
-	
-	_apply_elevated_input_styles(prompt_input, bg, dark_1, border, accent, 6)
-	for input_ctrl in [model_input, api_key_input, endpoint_input, mcp_port_input, custom_instructions_edit, mcp_snippet]:
-		_apply_elevated_input_styles(input_ctrl, bg, dark_1, border, accent, 5)
-	
-	if is_instance_valid(settings_panel):
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = bg
-		sb.border_width_right = 1
-		sb.border_color = border
-		sb.set_content_margin_all(8)
-		settings_panel.add_theme_stylebox_override("panel", sb)
-	
-	if is_instance_valid(autocomplete_box):
-		var ac_sb := StyleBoxFlat.new()
-		ac_sb.bg_color = bg
-		ac_sb.border_width_left = 1
-		ac_sb.border_width_top = 1
-		ac_sb.border_width_right = 1
-		ac_sb.border_width_bottom = 1
-		ac_sb.border_color = border
-		ac_sb.corner_radius_top_left = 4
-		ac_sb.corner_radius_top_right = 4
-		ac_sb.set_content_margin_all(4)
-		autocomplete_box.add_theme_stylebox_override("panel", ac_sb)
-	
-	if is_instance_valid(autocomplete_list):
-		autocomplete_list.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	DockTheme.apply_panel_styles(
+		self,
+		chat_scroll,
+		settings_scroll,
+		prompt_input,
+		[model_input, api_key_input, endpoint_input, mcp_port_input, custom_instructions_edit, mcp_snippet],
+		settings_panel,
+		autocomplete_box,
+		autocomplete_list
+	)
 
 
 func _update_button_icons() -> void:
-	_assign_button_icon(settings_button, IconLoader.SETTINGS_SVG, "Tools", 16)
-	_assign_button_icon(clear_button, IconLoader.TRASH_SVG, "Remove", 16)
+	DockTheme.assign_button_icon(self, settings_button, _icons, IconLoader.SETTINGS_SVG, "Tools", 16)
+	DockTheme.assign_button_icon(self, clear_button, _icons, IconLoader.TRASH_SVG, "Remove", 16)
 	_update_send_button_state()
 	if is_instance_valid(attach_button):
-		_assign_button_icon(attach_button, IconLoader.PLUS_SVG, "Add", 16)
+		DockTheme.assign_button_icon(self, attach_button, _icons, IconLoader.PLUS_SVG, "Add", 16)
 		attach_button.text = "" if attach_button.icon else "+"
 	if is_instance_valid(close_settings_button):
-		_assign_button_icon(close_settings_button, IconLoader.CROSS_SVG, "Close", 14)
+		DockTheme.assign_button_icon(self, close_settings_button, _icons, IconLoader.CROSS_SVG, "Close", 14)
 		close_settings_button.text = ""
-	if is_instance_valid(_usage_stats_button):
-		var chart_icon := _get_svg_icon(IconLoader.CHART_SVG, 14)
-		if chart_icon:
-			_usage_stats_button.icon = chart_icon
+	if _usage_stats:
+		_usage_stats.update_icon()
 
 
 func _assign_button_icon(btn: Button, svg_path: String, fallback_theme: String, sz: int) -> void:
-	if not is_instance_valid(btn):
-		return
-	var icon := _get_svg_icon(svg_path, sz)
-	if icon:
-		btn.icon = icon
-	elif Engine.is_editor_hint() and has_theme_icon(fallback_theme, "EditorIcons"):
-		btn.icon = get_theme_icon(fallback_theme, "EditorIcons")
+	DockTheme.assign_button_icon(self, btn, _icons, svg_path, fallback_theme, sz)
 
 
 func set_input_tooltips_enabled(enabled: bool) -> void:
@@ -399,185 +332,6 @@ func set_error(message: String = "Error") -> void:
 	_update_send_button_state()
 
 
-func _on_prompt_text_changed() -> void:
-	if not _is_navigating_history:
-		_prompt_history_idx = -1
-	_update_prompt_height()
-	_update_autocomplete()
-
-
-func _update_prompt_height() -> void:
-	if not is_instance_valid(prompt_input):
-		return
-	var line_count := prompt_input.get_total_visible_line_count()
-	if line_count > 5:
-		prompt_input.scroll_fit_content_height = false
-		prompt_input.custom_minimum_size.y = 112.0
-	else:
-		prompt_input.scroll_fit_content_height = true
-		prompt_input.custom_minimum_size.y = 34.0
-
-
-func _get_caret_offset() -> int:
-	var line := prompt_input.get_caret_line()
-	var col := prompt_input.get_caret_column()
-	var offset := 0
-	for i in range(line):
-		offset += prompt_input.get_line(i).length() + 1
-	return offset + col
-
-
-func _set_caret_offset(offset: int) -> void:
-	var remaining := maxi(offset, 0)
-	var line_count := prompt_input.get_line_count()
-	for i in range(line_count):
-		var line_len := prompt_input.get_line(i).length()
-		if remaining <= line_len or i == line_count - 1:
-			prompt_input.set_caret_line(i)
-			prompt_input.set_caret_column(mini(remaining, line_len))
-			return
-		remaining -= line_len + 1
-
-
-func _find_last_whitespace(s: String) -> int:
-	return maxi(s.rfind(" "), maxi(s.rfind("\n"), s.rfind("\t")))
-
-
-func _update_autocomplete(text: String = "") -> void:
-	var raw_text := prompt_input.text if text.is_empty() else text
-	var caret := _get_caret_offset() if text.is_empty() else text.length()
-	var text_before_caret := raw_text.substr(0, caret)
-	var last_ws := _find_last_whitespace(text_before_caret)
-	var current_word := text_before_caret.substr(last_ws + 1)
-	
-	var is_slash_cmd := (last_ws == -1 and current_word.begins_with("/"))
-	var is_mention := current_word.begins_with("@")
-	if not is_slash_cmd and not is_mention:
-		_hide_autocomplete()
-		return
-	
-	var matches: Array[Dictionary] = []
-	var query := current_word.to_lower()
-	if is_mention:
-		matches = SlashCommands.get_mention_matches(current_word)
-	else:
-		for item in SlashCommands.COMMANDS:
-			if query == "/" or str(item["name"]).to_lower().begins_with(query):
-				matches.append(item)
-	
-	if matches.is_empty():
-		_hide_autocomplete()
-		return
-	
-	autocomplete_list.clear()
-	for item in matches:
-		var display_name := str(item.get("display", item["name"]))
-		var label := "%s  —  %s" % [display_name, item["desc"]]
-		var icon: Texture2D = _icons.get_mention_icon(self, item["name"]) if is_mention else _icons.get_command_icon(self, item["name"])
-		var idx := autocomplete_list.add_item(label, icon)
-		autocomplete_list.set_item_metadata(idx, item["name"])
-		autocomplete_list.set_item_tooltip(idx, str(item["name"]) if item.has("display") else str(item["desc"]))
-	
-	autocomplete_list.select(0)
-	autocomplete_list.ensure_current_is_visible()
-	autocomplete_box.custom_minimum_size.y = clampf(matches.size() * 26.0 + 10.0, 36.0, 140.0)
-	autocomplete_box.visible = true
-
-
-func _on_prompt_gui_input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.is_pressed()):
-		return
-	match event.keycode:
-		KEY_UP:
-			if autocomplete_box.visible:
-				_navigate_autocomplete(-1)
-				prompt_input.accept_event()
-			elif _should_navigate_prompt_history(-1, event.alt_pressed):
-				_navigate_prompt_history(-1)
-				prompt_input.accept_event()
-		KEY_DOWN:
-			if autocomplete_box.visible:
-				_navigate_autocomplete(1)
-				prompt_input.accept_event()
-			elif _should_navigate_prompt_history(1, event.alt_pressed):
-				_navigate_prompt_history(1)
-				prompt_input.accept_event()
-		KEY_TAB:
-			if autocomplete_box.visible and autocomplete_list.item_count > 0:
-				_apply_selected_autocomplete()
-				prompt_input.accept_event()
-			else:
-				_update_autocomplete()
-				if autocomplete_box.visible and autocomplete_list.item_count > 0:
-					_apply_selected_autocomplete()
-					prompt_input.accept_event()
-		KEY_ENTER, KEY_KP_ENTER:
-			if autocomplete_box.visible and autocomplete_list.item_count > 0:
-				_apply_selected_autocomplete()
-				prompt_input.accept_event()
-			elif not event.shift_pressed and not event.ctrl_pressed and not event.alt_pressed:
-				_on_prompt_submitted(prompt_input.text)
-				prompt_input.accept_event()
-		KEY_ESCAPE:
-			if autocomplete_box.visible:
-				_hide_autocomplete()
-				prompt_input.accept_event()
-
-
-func _navigate_autocomplete(direction: int) -> void:
-	var count := autocomplete_list.item_count
-	if count == 0:
-		return
-	var selected := autocomplete_list.get_selected_items()
-	var current := selected[0] if selected.size() > 0 else 0
-	autocomplete_list.select(posmod(current + direction, count))
-	autocomplete_list.ensure_current_is_visible()
-
-
-func _apply_selected_autocomplete() -> void:
-	var selected := autocomplete_list.get_selected_items()
-	_apply_autocomplete_index(selected[0] if selected.size() > 0 else 0)
-
-
-func _on_autocomplete_item_clicked(index: int, _at_position: Vector2, _mouse_button_index: int) -> void:
-	_apply_autocomplete_index(index)
-
-
-func _apply_autocomplete_index(index: int) -> void:
-	if index < 0 or index >= autocomplete_list.item_count:
-		return
-	var item_name: String = autocomplete_list.get_item_metadata(index)
-	var text := prompt_input.text
-	var caret := _get_caret_offset()
-	var word_start := _find_last_whitespace(text.substr(0, caret)) + 1
-	if item_name == "@Browse..." or item_name.begins_with("res://"):
-		var after := text.substr(caret)
-		var before := text.substr(0, word_start)
-		if before.ends_with(" ") and after.begins_with(" "):
-			after = after.substr(1)
-		prompt_input.text = before + after
-		_set_caret_offset(word_start)
-		_update_prompt_height()
-		_hide_autocomplete()
-		if item_name == "@Browse...":
-			_open_file_dialog()
-		else:
-			_add_context_chip(item_name)
-		return
-	prompt_input.text = text.substr(0, word_start) + item_name + " " + text.substr(caret)
-	_set_caret_offset(word_start + item_name.length() + 1)
-	_update_prompt_height()
-	_hide_autocomplete()
-	prompt_input.grab_focus()
-
-
-func _hide_autocomplete() -> void:
-	if is_instance_valid(autocomplete_box):
-		autocomplete_box.visible = false
-	if is_instance_valid(autocomplete_list):
-		autocomplete_list.clear()
-
-
 func _show_greeting() -> void:
 	_append_message("LittleHelper", INITIAL_GREETING, false, "", -1, "", true)
 
@@ -619,11 +373,11 @@ func _on_prompt_submitted(text: String) -> void:
 		if candidate != "@Browse..." and not candidate.begins_with("res://") and not clean_text.contains(" ") and not clean_text.contains("\n") and candidate.begins_with(clean_text):
 			clean_text = candidate
 	
-	_hide_autocomplete()
-	if clean_text.is_empty() and _attached_contexts.is_empty():
+	_composer.hide_autocomplete()
+	var attached_snapshot: Array[String] = _composer.get_attached_contexts()
+	if clean_text.is_empty() and attached_snapshot.is_empty():
 		return
 	
-	var attached_snapshot := _attached_contexts.duplicate()
 	var display_text := clean_text
 	if not attached_snapshot.is_empty():
 		var chip_labels: Array[String] = []
@@ -634,12 +388,10 @@ func _on_prompt_submitted(text: String) -> void:
 			var joined_chips := " ".join(chip_labels)
 			display_text = joined_chips if display_text.is_empty() else "%s\n%s" % [joined_chips, display_text]
 	
-	_record_prompt_history(clean_text if not clean_text.is_empty() else display_text)
-	_prompt_history_idx = -1
-	_prompt_draft = ""
+	_composer.record_history(clean_text if not clean_text.is_empty() else display_text)
 	prompt_input.clear()
-	_clear_context_chips()
-	_update_prompt_height()
+	_composer.clear_chips()
+	_composer.update_height()
 	
 	var mode_status := _build_mode_status_text()
 	var cmd_res: Dictionary = SlashCommands.try_execute(clean_text, mode_status) if not clean_text.is_empty() else {"handled": false}
@@ -934,7 +686,7 @@ func _on_clear_pressed() -> void:
 	_clear_message_list()
 	_code_blocks.clear()
 	_chat_turns.clear()
-	_clear_context_chips()
+	_composer.clear_chips()
 	_active_prompt_text = ""
 	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
@@ -942,7 +694,8 @@ func _on_clear_pressed() -> void:
 	if _llm_client:
 		_llm_client.clear_history()
 	_show_greeting()
-	_refresh_usage_display()
+	if _usage_stats:
+		_usage_stats.refresh()
 
 
 func _clear_message_list() -> void:
@@ -980,33 +733,7 @@ func _get_chat_avail_width() -> float:
 
 
 func _get_bubble_theme_colors() -> Dictionary:
-	var bg := Color(0.18, 0.21, 0.25, 1.0)
-	var dark_1 := Color(0.14, 0.16, 0.20, 1.0)
-	var dark_2 := Color(0.11, 0.13, 0.16, 1.0)
-	var border := Color(0.28, 0.32, 0.39, 1.0)
-	var accent := Color(0.35, 0.62, 0.95, 1.0)
-	var code_font: Font = null
-	if Engine.is_editor_hint():
-		if has_theme_color("base_color", "Editor"):
-			bg = get_theme_color("base_color", "Editor")
-		if has_theme_color("dark_color_1", "Editor"):
-			dark_1 = get_theme_color("dark_color_1", "Editor")
-		if has_theme_color("dark_color_2", "Editor"):
-			dark_2 = get_theme_color("dark_color_2", "Editor")
-		if has_theme_color("separator_color", "Editor"):
-			border = get_theme_color("separator_color", "Editor")
-		if has_theme_color("accent_color", "Editor"):
-			accent = get_theme_color("accent_color", "Editor")
-		if has_theme_font("source", "EditorFonts"):
-			code_font = get_theme_font("source", "EditorFonts")
-	return {
-		"bg": bg,
-		"dark_1": dark_1,
-		"dark_2": dark_2,
-		"border": border,
-		"accent": accent,
-		"code_font": code_font,
-	}
+	return DockTheme.get_bubble_theme_colors(self)
 
 
 func _on_chat_scroll_resized() -> void:
@@ -1158,14 +885,14 @@ func _on_chat_meta_clicked(meta) -> void:
 	elif meta_str.begins_with("apply:"):
 		var idx := int(meta_str.substr(6))
 		if idx >= 0 and idx < _code_blocks.size():
-			_apply_code_to_active_script(_code_blocks[idx])
+			_script_apply.apply_code_to_active_script(_code_blocks[idx])
 	elif meta_str.begins_with("revert_apply:"):
 		var backup_idx := int(meta_str.substr(13))
-		_revert_script_apply(backup_idx)
+		_script_apply.revert_script_apply(backup_idx)
 	elif meta_str.begins_with("new_script:"):
 		var idx := int(meta_str.substr(11))
 		if idx >= 0 and idx < _code_blocks.size():
-			_save_code_as_new_script(_code_blocks[idx])
+			_script_apply.save_code_as_new_script(_code_blocks[idx])
 	elif meta_str.begins_with("https://") or meta_str.begins_with("http://"):
 		OS.shell_open(meta_str)
 
@@ -1212,449 +939,10 @@ func _edit_message_turn(turn_idx: int) -> void:
 	_rebuild_chat_history()
 	if _chat_turns.is_empty():
 		_show_greeting()
-	_clear_context_chips()
+	_composer.clear_chips()
 	for a in saved_atts:
-		_add_context_chip(str(a), false)
-	_prompt_history_idx = -1
-	_prompt_draft = ""
-	_is_navigating_history = true
-	prompt_input.text = prompt_to_edit
-	_set_caret_offset(prompt_to_edit.length())
-	_update_prompt_height()
-	_hide_autocomplete()
-	_is_navigating_history = false
-	prompt_input.grab_focus()
-
-
-func _apply_code_to_active_script(code: String) -> void:
-	var script: Script = Utils.get_active_script()
-	if not is_instance_valid(script):
-		_append_message("LittleHelper", "[color=#ffcc66]Please open a script in Godot's Script Editor first to apply this code.[/color]", false)
-		return
-	var path: String = script.resource_path
-	if path.is_empty():
-		_append_message("LittleHelper", "[color=#ff7777]Active script is unsaved. Please save it first.[/color]", false)
-		return
-	var existing: String = FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else script.source_code
-	if existing.replace("\r\n", "\n") == code.replace("\r\n", "\n"):
-		_append_message("LittleHelper", "[color=#88ccff]No changes detected — [b]%s[/b] already matches this snippet.[/color]" % path.get_file(), false)
-		return
-	_show_apply_diff_dialog(script, path, existing, code)
-
-
-func _show_apply_diff_dialog(script: Script, path: String, existing: String, code: String) -> void:
-	var diff_info := _build_script_diff_preview(existing, code)
-	_pending_script_apply = {
-		"script": script,
-		"path": path,
-		"previous": existing,
-		"code": code,
-		"added": diff_info["added"],
-		"removed": diff_info["removed"],
-	}
-	if not is_instance_valid(_apply_diff_dialog):
-		_apply_diff_dialog = ConfirmationDialog.new()
-		_apply_diff_dialog.name = "ApplyDiffDialog"
-		_apply_diff_dialog.ok_button_text = "Apply Changes"
-		_apply_diff_dialog.min_size = Vector2i(560, 400)
-		_apply_diff_label = RichTextLabel.new()
-		_apply_diff_label.bbcode_enabled = true
-		_apply_diff_label.selection_enabled = true
-		_apply_diff_label.scroll_active = true
-		_apply_diff_label.custom_minimum_size = Vector2(520, 310)
-		_apply_diff_dialog.add_child(_apply_diff_label)
-		_apply_diff_dialog.confirmed.connect(_on_apply_diff_confirmed)
-		add_child(_apply_diff_dialog)
-	
-	_apply_diff_dialog.title = "Apply Code to %s?" % path.get_file()
-	var old_count := _split_diff_lines(existing).size()
-	var new_count := _split_diff_lines(code).size()
-	var header := "[b]Target:[/b] [code]%s[/code]\n[b]Changes:[/b] [color=#66ff99]+%d[/color] / [color=#ff7777]-%d[/color] lines  (%d -> %d total lines)" % [
-		path, int(diff_info["added"]), int(diff_info["removed"]), old_count, new_count
-	]
-	if old_count > 20 and new_count < int(float(old_count) * 0.4):
-		header += "\n[color=#ffcc66][b]Warning:[/b] Incoming snippet is much shorter than the current script. Confirm this isn't a partial excerpt.[/color]"
-	_apply_diff_label.text = header + "\n\n" + str(diff_info["preview_bbcode"])
-	_apply_diff_dialog.popup_centered()
-
-
-func _on_apply_diff_confirmed() -> void:
-	if _pending_script_apply.is_empty():
-		return
-	var pending := _pending_script_apply.duplicate()
-	_pending_script_apply.clear()
-	_commit_script_apply(pending)
-
-
-func _commit_script_apply(pending: Dictionary) -> void:
-	var path: String = str(pending.get("path", ""))
-	var code: String = str(pending.get("code", ""))
-	var previous: String = str(pending.get("previous", ""))
-	var script: Script = pending.get("script", null)
-	if path.is_empty():
-		return
-	if not _write_and_reload_script(path, code, script):
-		_append_message("LittleHelper", "[color=#ff7777]Failed to write to %s.[/color]" % path, false)
-		return
-	
-	var backup_idx := _script_backups.size()
-	_script_backups.append({
-		"path": path,
-		"previous": previous,
-		"applied": code,
-	})
-	var added := int(pending.get("added", 0))
-	var removed := int(pending.get("removed", 0))
-	_append_message(
-		"LittleHelper",
-		"[color=#66ff99]Applied code to [b]%s[/b][/color] ([color=#66ff99]+%d[/color] / [color=#ff7777]-%d[/color] lines)  |  [url=revert_apply:%d][color=#ffcc66][Revert][/color][/url]" % [path.get_file(), added, removed, backup_idx],
-		false
-	)
-
-
-func _revert_script_apply(backup_idx: int) -> void:
-	if backup_idx < 0 or backup_idx >= _script_backups.size():
-		return
-	var entry := _script_backups[backup_idx]
-	var path: String = str(entry.get("path", ""))
-	var previous: String = str(entry.get("previous", ""))
-	if path.is_empty():
-		return
-	var script: Script = ResourceLoader.load(path) as Script if ResourceLoader.exists(path) else null
-	if _write_and_reload_script(path, previous, script):
-		_append_message("LittleHelper", "[color=#66ccff]Reverted [b]%s[/b] back to its previous contents.[/color]" % path.get_file(), false)
-	else:
-		_append_message("LittleHelper", "[color=#ff7777]Failed to revert %s.[/color]" % path, false)
-
-
-func _write_and_reload_script(path: String, new_text: String, target_script: Script = null) -> bool:
-	var fa := FileAccess.open(path, FileAccess.WRITE)
-	if not fa:
-		return false
-	fa.store_string(new_text)
-	fa.close()
-	
-	if Engine.is_editor_hint() and EditorInterface != null:
-		var fs := EditorInterface.get_resource_filesystem()
-		if fs:
-			fs.scan()
-		var script_res := target_script
-		if not is_instance_valid(script_res) and ResourceLoader.exists(path):
-			script_res = ResourceLoader.load(path) as Script
-		if is_instance_valid(script_res):
-			script_res.source_code = new_text
-			script_res.reload(true)
-			EditorInterface.edit_script(script_res)
-			var se := EditorInterface.get_script_editor()
-			if se:
-				var cur_ed := se.get_current_editor()
-				if cur_ed and cur_ed.has_method("get_base_editor"):
-					var base := cur_ed.get_base_editor()
-					if base is TextEdit:
-						if base.text != new_text:
-							base.text = new_text
-						base.tag_saved_version()
-	return true
-
-
-func _split_diff_lines(text: String) -> PackedStringArray:
-	if text.is_empty():
-		return PackedStringArray()
-	return text.replace("\r\n", "\n").split("\n")
-
-
-func _build_script_diff_preview(old_text: String, new_text: String, max_preview_lines: int = 80) -> Dictionary:
-	var old_lines := _split_diff_lines(old_text)
-	var new_lines := _split_diff_lines(new_text)
-	var prefix := 0
-	var max_prefix := mini(old_lines.size(), new_lines.size())
-	while prefix < max_prefix and old_lines[prefix] == new_lines[prefix]:
-		prefix += 1
-	
-	var old_end := old_lines.size() - 1
-	var new_end := new_lines.size() - 1
-	while old_end >= prefix and new_end >= prefix and old_lines[old_end] == new_lines[new_end]:
-		old_end -= 1
-		new_end -= 1
-	
-	var diff_ops: Array[Dictionary] = []
-	var ctx_start := maxi(0, prefix - 2)
-	for i in range(ctx_start, prefix):
-		diff_ops.append({"kind": " ", "line": old_lines[i]})
-	
-	var mid_old := old_lines.slice(prefix, old_end + 1)
-	var mid_new := new_lines.slice(prefix, new_end + 1)
-	var added := 0
-	var removed := 0
-	
-	if mid_old.size() * mid_new.size() <= 40000:
-		var m := mid_old.size()
-		var n := mid_new.size()
-		var dp: Array = []
-		dp.resize(m + 1)
-		for i in range(m + 1):
-			var row: PackedInt32Array = PackedInt32Array()
-			row.resize(n + 1)
-			dp[i] = row
-		for i in range(m - 1, -1, -1):
-			for j in range(n - 1, -1, -1):
-				if mid_old[i] == mid_new[j]:
-					dp[i][j] = dp[i + 1][j + 1] + 1
-				else:
-					dp[i][j] = maxi(dp[i + 1][j], dp[i][j + 1])
-		var i := 0
-		var j := 0
-		while i < m and j < n:
-			if mid_old[i] == mid_new[j]:
-				diff_ops.append({"kind": " ", "line": mid_old[i]})
-				i += 1
-				j += 1
-			elif dp[i + 1][j] >= dp[i][j + 1]:
-				diff_ops.append({"kind": "-", "line": mid_old[i]})
-				removed += 1
-				i += 1
-			else:
-				diff_ops.append({"kind": "+", "line": mid_new[j]})
-				added += 1
-				j += 1
-		while i < m:
-			diff_ops.append({"kind": "-", "line": mid_old[i]})
-			removed += 1
-			i += 1
-		while j < n:
-			diff_ops.append({"kind": "+", "line": mid_new[j]})
-			added += 1
-			j += 1
-	else:
-		for l in mid_old:
-			diff_ops.append({"kind": "-", "line": l})
-			removed += 1
-		for l in mid_new:
-			diff_ops.append({"kind": "+", "line": l})
-			added += 1
-	
-	var ctx_end := mini(old_lines.size(), old_end + 3)
-	for k in range(old_end + 1, ctx_end):
-		diff_ops.append({"kind": " ", "line": old_lines[k]})
-	
-	var preview_lines: Array[String] = []
-	var shown := 0
-	for op in diff_ops:
-		if shown >= max_preview_lines:
-			preview_lines.append("[color=#8892a0]... (%d more diff lines)[/color]" % (diff_ops.size() - shown))
-			break
-		var esc := str(op["line"]).replace("[", "[lb]")
-		match op["kind"]:
-			"-":
-				preview_lines.append("[color=#ff7777]- %s[/color]" % esc)
-			"+":
-				preview_lines.append("[color=#66ff99]+ %s[/color]" % esc)
-			_:
-				preview_lines.append("[color=#8892a0]  %s[/color]" % esc)
-		shown += 1
-	
-	return {
-		"added": added,
-		"removed": removed,
-		"preview_bbcode": "\n".join(preview_lines),
-	}
-
-
-func _save_code_as_new_script(code: String) -> void:
-	var script_name := "new_script.gd"
-	var regex := RegEx.new()
-	if regex.compile("class_name\\s+([A-Za-z0-9_]+)") == OK:
-		var m := regex.search(code)
-		if m:
-			script_name = m.get_string(1).to_snake_case() + ".gd"
-	var save_path := "res://" + script_name
-	var res := ToolRegistry.execute_tool("write_script", {
-		"file_path": save_path,
-		"content": code,
-		"open_in_editor": true
-	})
-	if res.has("success"):
-		_append_message("LittleHelper", "[color=#66ff99]Saved and opened new script at [b]%s[/b].[/color]" % save_path, false)
-	else:
-		_append_message("LittleHelper", "[color=#ff7777]Error: %s[/color]" % str(res.get("error", "Failed to create script.")), false)
-
-
-func _setup_attach_popup() -> void:
-	if is_instance_valid(_attach_popup):
-		return
-	_attach_popup = PopupMenu.new()
-	_attach_popup.name = "AttachPopup"
-	add_child(_attach_popup)
-	
-	var entries := [
-		{"id": 0, "label": "Active Script (@script)", "svg": IconLoader.SCRIPT_SVG},
-		{"id": 1, "label": "Selected Node (@node)", "svg": IconLoader.NODE_SVG},
-		{"id": 2, "label": "Scene Tree (@tree)", "svg": IconLoader.TREE_SVG},
-		{"id": 3, "label": "Documentation (@docs)", "svg": IconLoader.BOOK_SVG},
-		{"id": 4, "label": "Debug Logs (@logs)", "svg": IconLoader.TERMINAL_SVG},
-		{"sep": true},
-		{"id": 5, "label": "Attach Project File...", "svg": IconLoader.FOLDER_SVG},
-		{"sep": true},
-		{"id": 6, "label": "Actions Palette (/)", "svg": IconLoader.BOLT_SVG}
-	]
-	for entry in entries:
-		if entry.get("sep", false):
-			_attach_popup.add_separator()
-			continue
-		var ic := _get_svg_icon(entry["svg"], 16)
-		if ic:
-			_attach_popup.add_icon_item(ic, entry["label"], entry["id"])
-		else:
-			_attach_popup.add_item(entry["label"], entry["id"])
-	_attach_popup.id_pressed.connect(_on_attach_menu_id_pressed)
-
-
-func _on_attach_button_pressed() -> void:
-	if not is_instance_valid(_attach_popup):
-		_setup_attach_popup()
-	_attach_popup.reset_size()
-	var btn_pos := attach_button.global_position
-	_attach_popup.popup(Rect2i(Vector2i(int(btn_pos.x), int(btn_pos.y) - _attach_popup.size.y - 6), Vector2i.ZERO))
-
-
-func _on_attach_menu_id_pressed(id: int) -> void:
-	match id:
-		0: _add_context_chip("@script")
-		1: _add_context_chip("@node")
-		2: _add_context_chip("@tree")
-		3: _add_context_chip("@docs")
-		4: _add_context_chip("@logs")
-		5: _open_file_dialog()
-		6:
-			prompt_input.text = "/"
-			_set_caret_offset(1)
-			_update_prompt_height()
-			prompt_input.grab_focus()
-			_update_autocomplete("/")
-
-
-func _add_context_chip(token: String, focus_prompt: bool = true) -> void:
-	var clean := token.strip_edges()
-	if clean.is_empty():
-		return
-	if not _attached_contexts.has(clean):
-		_attached_contexts.append(clean)
-		_rebuild_context_chips_bar()
-	_hide_autocomplete()
-	if focus_prompt and is_instance_valid(prompt_input):
-		prompt_input.grab_focus()
-
-
-func _remove_context_chip(token: String) -> void:
-	var idx := _attached_contexts.find(token)
-	if idx != -1:
-		_attached_contexts.remove_at(idx)
-		_rebuild_context_chips_bar()
-
-
-func _clear_context_chips() -> void:
-	_attached_contexts.clear()
-	_rebuild_context_chips_bar()
-
-
-func _rebuild_context_chips_bar() -> void:
-	if not is_instance_valid(context_chips_bar):
-		return
-	for ch in context_chips_bar.get_children():
-		context_chips_bar.remove_child(ch)
-		ch.queue_free()
-	if _attached_contexts.is_empty():
-		context_chips_bar.visible = false
-		return
-	var colors := _get_bubble_theme_colors()
-	for tok in _attached_contexts:
-		context_chips_bar.add_child(_build_context_chip_pill(tok, colors))
-	context_chips_bar.visible = true
-
-
-func _build_context_chip_pill(token: String, theme_colors: Dictionary) -> PanelContainer:
-	var bg: Color = theme_colors.get("bg", Color(0.18, 0.21, 0.25, 1.0))
-	var dark_1: Color = theme_colors.get("dark_1", Color(0.14, 0.16, 0.20, 1.0))
-	var border: Color = theme_colors.get("border", Color(0.28, 0.32, 0.39, 1.0))
-	
-	var pill := PanelContainer.new()
-	pill.tooltip_text = token
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg.lerp(dark_1, 0.35)
-	sb.border_color = Color(border.r, border.g, border.b, 0.55)
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(10)
-	sb.content_margin_left = 8
-	sb.content_margin_right = 4
-	sb.content_margin_top = 2
-	sb.content_margin_bottom = 2
-	pill.add_theme_stylebox_override("panel", sb)
-	
-	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 4)
-	pill.add_child(hbox)
-	
-	var icon_tex := _get_svg_icon(_get_chip_icon_path(token), 12)
-	if icon_tex:
-		var icon_rect := TextureRect.new()
-		icon_rect.custom_minimum_size = Vector2(12, 12)
-		icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon_rect.modulate = Color(0.55, 0.80, 0.98, 0.95)
-		icon_rect.texture = icon_tex
-		hbox.add_child(icon_rect)
-	
-	var lbl := Label.new()
-	lbl.text = token.get_file() if token.begins_with("res://") else token
-	lbl.add_theme_font_size_override("font_size", 11)
-	lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98, 0.95))
-	hbox.add_child(lbl)
-	
-	var rm_btn := Button.new()
-	rm_btn.name = "RemoveChip"
-	rm_btn.flat = true
-	rm_btn.tooltip_text = "Remove %s" % token
-	rm_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	rm_btn.custom_minimum_size = Vector2(16, 16)
-	var empty_sb := StyleBoxEmpty.new()
-	rm_btn.add_theme_stylebox_override("normal", empty_sb)
-	rm_btn.add_theme_stylebox_override("hover", empty_sb)
-	rm_btn.add_theme_stylebox_override("pressed", empty_sb)
-	rm_btn.add_theme_stylebox_override("focus", empty_sb)
-	var x_tex := _get_svg_icon(IconLoader.CROSS_SVG, 10)
-	if x_tex:
-		rm_btn.icon = x_tex
-		rm_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	else:
-		rm_btn.text = "x"
-	rm_btn.add_theme_color_override("icon_normal_color", Color(0.72, 0.78, 0.86, 0.65))
-	rm_btn.add_theme_color_override("icon_hover_color", Color(1.0, 0.55, 0.55, 1.0))
-	rm_btn.pressed.connect(_remove_context_chip.bind(token))
-	hbox.add_child(rm_btn)
-	
-	return pill
-
-
-func _get_chip_icon_path(token: String) -> String:
-	match token:
-		"@script": return IconLoader.SCRIPT_SVG
-		"@node": return IconLoader.NODE_SVG
-		"@tree": return IconLoader.TREE_SVG
-		"@docs": return IconLoader.BOOK_SVG
-		"@logs": return IconLoader.TERMINAL_SVG
-		_: return IconLoader.SCRIPT_SVG if token.ends_with(".gd") else IconLoader.FOLDER_SVG
-
-
-func _open_file_dialog() -> void:
-	if not is_instance_valid(_file_dialog):
-		_file_dialog = FileDialog.new()
-		_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-		_file_dialog.access = FileDialog.ACCESS_RESOURCES
-		_file_dialog.title = "Select File to Attach"
-		_file_dialog.filters = PackedStringArray(["*.gd ; GDScript", "*.tscn ; Scene", "*.tres ; Resource", "*.json, *.cfg, *.txt, *.md ; Text Data", "* ; All Files"])
-		_file_dialog.file_selected.connect(func(path: String): _add_context_chip(path))
-		add_child(_file_dialog)
-	_file_dialog.popup_centered_ratio(0.65)
+		_composer.add_chip(str(a), false)
+	_composer.set_prompt_text(prompt_to_edit, true)
 
 
 func _restore_chat_history() -> void:
@@ -1678,7 +966,7 @@ func _restore_chat_history() -> void:
 			var ctx_pos := content.find("\n\n[Active Editor Context]")
 			if ctx_pos != -1:
 				content = content.substr(0, ctx_pos)
-			_record_prompt_history(content)
+			_composer.record_history(content)
 			last_user_prompt = content
 			last_user_hist_idx = i
 			_append_message(sender, content, true, "", i, content, false, false, ts)
@@ -1689,146 +977,6 @@ func _restore_chat_history() -> void:
 			_append_message(sender, content, true, last_user_prompt, last_user_hist_idx, content, false, true, ts, [], "", str(m.get("thinking", "")), restored_tools)
 
 
-func _record_prompt_history(prompt_text: String) -> void:
-	var trimmed := prompt_text.strip_edges()
-	if trimmed.is_empty():
-		return
-	if _prompt_history.is_empty() or _prompt_history[_prompt_history.size() - 1] != trimmed:
-		_prompt_history.append(trimmed)
-	if _prompt_history.size() > 50:
-		_prompt_history.pop_front()
-
-
-func _should_navigate_prompt_history(direction: int, alt_pressed: bool) -> bool:
-	if _prompt_history.is_empty():
-		return false
-	if alt_pressed:
-		return true
-	if direction < 0:
-		return prompt_input.text.is_empty() or (_prompt_history_idx != -1 and prompt_input.get_caret_line() == 0)
-	return _prompt_history_idx != -1 and prompt_input.get_caret_line() >= prompt_input.get_line_count() - 1
-
-
-func _navigate_prompt_history(direction: int) -> void:
-	if _prompt_history.is_empty():
-		return
-	if _prompt_history_idx == -1:
-		if direction > 0:
-			return
-		_prompt_draft = prompt_input.text
-		_prompt_history_idx = _prompt_history.size() - 1
-	else:
-		var next_idx := _prompt_history_idx + direction
-		if next_idx < 0:
-			_prompt_history_idx = 0
-		elif next_idx >= _prompt_history.size():
-			_prompt_history_idx = -1
-			_apply_recalled_prompt(_prompt_draft)
-			return
-		else:
-			_prompt_history_idx = next_idx
-	_apply_recalled_prompt(_prompt_history[_prompt_history_idx])
-
-
-func _apply_recalled_prompt(new_text: String) -> void:
-	_is_navigating_history = true
-	prompt_input.text = new_text
-	_set_caret_offset(new_text.length())
-	_update_prompt_height()
-	_hide_autocomplete()
-	_is_navigating_history = false
-
-
-func _setup_usage_stats_ui() -> void:
-	var header_box: HBoxContainer = $VBoxContainer/HeaderBox
-	if not is_instance_valid(header_box):
-		return
-	_usage_stats_button = Button.new()
-	_usage_stats_button.name = "UsageStatsButton"
-	_usage_stats_button.flat = true
-	_usage_stats_button.text = "0 tok"
-	_usage_stats_button.tooltip_text = "View token consumption & chat context stats"
-	_usage_stats_button.add_theme_color_override("font_color", Color(0.65, 0.85, 0.75))
-	_usage_stats_button.pressed.connect(_on_usage_stats_pressed)
-	header_box.add_child(_usage_stats_button)
-	if is_instance_valid(clear_button):
-		header_box.move_child(_usage_stats_button, clear_button.get_index())
-	
-	_usage_popup = PopupMenu.new()
-	_usage_popup.name = "UsageStatsPopup"
-	_usage_popup.id_pressed.connect(_on_usage_popup_id_pressed)
-	add_child(_usage_popup)
-
-
-func _format_token_count(count: int) -> String:
-	if count >= 1000000:
-		return "%.1fM" % (float(count) / 1000000.0)
-	if count >= 1000:
-		return "%.1fk" % (float(count) / 1000.0)
-	return str(count)
-
-
-func _refresh_usage_display() -> void:
-	if not is_instance_valid(_usage_stats_button):
-		return
-	if not is_instance_valid(_llm_client):
-		_usage_stats_button.text = "0 tok"
-		return
-	var sess: Dictionary = _llm_client.get_session_usage()
-	var last: Dictionary = _llm_client.get_last_usage()
-	var ctx: Dictionary = _llm_client.get_context_stats()
-	var sess_total := int(sess.get("total_tokens", 0))
-	_usage_stats_button.text = "%s tok" % _format_token_count(sess_total)
-	_usage_stats_button.tooltip_text = "Session: %d tok (%d reqs)\nLast Turn: %d in / %d out\nHistory: %d/%d msgs (~%d est. tok)" % [
-		sess_total, int(sess.get("requests", 0)),
-		int(last.get("prompt_tokens", 0)), int(last.get("completion_tokens", 0)),
-		int(ctx.get("messages", 0)), int(ctx.get("max_messages", 10)), int(ctx.get("est_tokens", 0))
-	]
-
-
 func _on_llm_usage_updated(_last_usage: Dictionary, _session_usage: Dictionary) -> void:
-	_refresh_usage_display()
-
-
-func _popup_below_button(popup: PopupMenu, btn: Button, align_right: bool = false) -> void:
-	popup.reset_size()
-	var screen_pos: Vector2 = btn.get_screen_position()
-	var px := int(screen_pos.x + btn.size.x) - popup.size.x if align_right else int(screen_pos.x)
-	var py := int(screen_pos.y + btn.size.y) + 4
-	popup.popup(Rect2i(Vector2i(px, py), Vector2i.ZERO))
-
-
-func _on_usage_stats_pressed() -> void:
-	if not is_instance_valid(_usage_popup) or not is_instance_valid(_usage_stats_button):
-		return
-	_usage_popup.clear()
-	var p_name := provider_option.get_item_text(provider_option.selected) if is_instance_valid(provider_option) and provider_option.selected >= 0 else "Provider"
-	var m_name := model_input.text.strip_edges() if is_instance_valid(model_input) else ""
-	var last: Dictionary = _llm_client.get_last_usage() if is_instance_valid(_llm_client) else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-	var sess: Dictionary = _llm_client.get_session_usage() if is_instance_valid(_llm_client) else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
-	var ctx: Dictionary = _llm_client.get_context_stats() if is_instance_valid(_llm_client) else {"messages": 0, "max_messages": 10, "est_tokens": 0}
-	
-	_usage_popup.add_item("Active: %s (%s)" % [m_name, p_name], 0)
-	_usage_popup.add_item("Last Turn: %d in / %d out (%d total)" % [int(last.get("prompt_tokens", 0)), int(last.get("completion_tokens", 0)), int(last.get("total_tokens", 0))], 1)
-	_usage_popup.add_item("Session Total: %d tok (%d requests)" % [int(sess.get("total_tokens", 0)), int(sess.get("requests", 0))], 2)
-	_usage_popup.add_item("Chat History: %d/%d msgs (~%d est. tok)" % [int(ctx.get("messages", 0)), int(ctx.get("max_messages", 10)), int(ctx.get("est_tokens", 0))], 3)
-	_usage_popup.add_separator()
-	_usage_popup.add_item("Copy Usage Summary", 100)
-	var copy_ic := _get_svg_icon(IconLoader.COPY_SVG, 14)
-	if copy_ic:
-		_usage_popup.set_item_icon(_usage_popup.get_item_count() - 1, copy_ic)
-	_usage_popup.add_item("Reset Session Stats", 101)
-	var trash_ic := _get_svg_icon(IconLoader.TRASH_SVG, 14)
-	if trash_ic:
-		_usage_popup.set_item_icon(_usage_popup.get_item_count() - 1, trash_ic)
-	
-	_popup_below_button(_usage_popup, _usage_stats_button, true)
-
-
-func _on_usage_popup_id_pressed(id: int) -> void:
-	if id == 100:
-		DisplayServer.clipboard_set(_usage_stats_button.tooltip_text if is_instance_valid(_usage_stats_button) else "")
-	elif id == 101:
-		if is_instance_valid(_llm_client):
-			_llm_client.reset_session_usage()
-		_refresh_usage_display()
+	if _usage_stats:
+		_usage_stats.refresh()

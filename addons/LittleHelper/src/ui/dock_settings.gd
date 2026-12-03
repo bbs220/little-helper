@@ -194,8 +194,8 @@ func on_mode_selected(idx: int) -> void:
 		_dock.mcp_section.visible = is_mcp
 	if is_instance_valid(_dock.prompt_input):
 		_dock.prompt_input.placeholder_text = "Running as MCP server (use /help for tools)..." if is_mcp else "Ask anything, @ to mention, / for actions"
-	if is_instance_valid(_dock._usage_stats_button):
-		_dock._usage_stats_button.visible = not is_mcp
+	if _dock.has_method("set_usage_stats_visible"):
+		_dock.set_usage_stats_visible(not is_mcp)
 	if is_mcp:
 		update_mcp_snippet()
 
