@@ -110,6 +110,19 @@ func get_indicator_icon(host: Control, kind: String) -> Texture2D:
 
 
 func get_mention_icon(host: Control, mention_name: String) -> Texture2D:
+	if mention_name == "@Browse...":
+		var folder_tex := get_svg_icon(FOLDER_SVG, 16)
+		return folder_tex if folder_tex else _find_editor_icon(host, ["Folder", "Load"])
+	if mention_name.begins_with("res://"):
+		var ext := mention_name.get_extension().to_lower()
+		if ext == "gd" or ext == "cs" or ext == "gdshader" or ext == "shader":
+			var script_tex := get_svg_icon(SCRIPT_SVG, 16)
+			return script_tex if script_tex else _find_editor_icon(host, ["Script"])
+		if ext == "tscn":
+			var scene_tex := _find_editor_icon(host, ["PackedScene"])
+			return scene_tex if scene_tex else get_svg_icon(TREE_SVG, 16)
+		var file_tex := get_svg_icon(FOLDER_SVG, 16)
+		return file_tex if file_tex else _find_editor_icon(host, ["File"])
 	var entry: Dictionary = _MENTION_ICON_MAP.get(mention_name, {})
 	if entry.is_empty():
 		return null

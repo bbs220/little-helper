@@ -416,11 +416,12 @@ func _update_autocomplete(text: String = "") -> void:
 	
 	var matches: Array[Dictionary] = []
 	var query := current_word.to_lower()
-	var pool: Array[Dictionary] = SlashCommands.CONTEXT_MENTIONS if is_mention else SlashCommands.COMMANDS
-	var prefix := "@" if is_mention else "/"
-	for item in pool:
-		if query == prefix or str(item["name"]).to_lower().begins_with(query):
-			matches.append(item)
+	if is_mention:
+		matches = SlashCommands.get_mention_matches(current_word)
+	else:
+		for item in SlashCommands.COMMANDS:
+			if query == "/" or str(item["name"]).to_lower().begins_with(query):
+				matches.append(item)
 	
 	if matches.is_empty():
 		_hide_autocomplete()
@@ -428,11 +429,12 @@ func _update_autocomplete(text: String = "") -> void:
 	
 	autocomplete_list.clear()
 	for item in matches:
-		var label := "%s  —  %s" % [item["name"], item["desc"]]
+		var display_name := str(item.get("display", item["name"]))
+		var label := "%s  —  %s" % [display_name, item["desc"]]
 		var icon: Texture2D = _icons.get_mention_icon(self, item["name"]) if is_mention else _icons.get_command_icon(self, item["name"])
 		var idx := autocomplete_list.add_item(label, icon)
 		autocomplete_list.set_item_metadata(idx, item["name"])
-		autocomplete_list.set_item_tooltip(idx, item["desc"])
+		autocomplete_list.set_item_tooltip(idx, str(item["name"]) if item.has("display") else str(item["desc"]))
 	
 	autocomplete_list.select(0)
 	autocomplete_list.ensure_current_is_visible()
@@ -506,6 +508,20 @@ func _apply_autocomplete_index(index: int) -> void:
 	var text := prompt_input.text
 	var caret := _get_caret_offset()
 	var word_start := _find_last_whitespace(text.substr(0, caret)) + 1
+	if item_name == "@Browse..." or item_name.begins_with("res://"):
+		var after := text.substr(caret)
+		var before := text.substr(0, word_start)
+		if before.ends_with(" ") and after.begins_with(" "):
+			after = after.substr(1)
+		prompt_input.text = before + after
+		_set_caret_offset(word_start)
+		_update_prompt_height()
+		_hide_autocomplete()
+		if item_name == "@Browse...":
+			_open_file_dialog()
+		else:
+			_add_context_chip(item_name)
+		return
 	prompt_input.text = text.substr(0, word_start) + item_name + " " + text.substr(caret)
 	_set_caret_offset(word_start + item_name.length() + 1)
 	_update_prompt_height()
@@ -554,7 +570,7 @@ func _on_prompt_submitted(text: String) -> void:
 	if autocomplete_box.visible and autocomplete_list.item_count > 0:
 		var sel := autocomplete_list.get_selected_items()
 		var candidate: String = autocomplete_list.get_item_metadata(sel[0] if sel.size() > 0 else 0)
-		if not clean_text.contains(" ") and not clean_text.contains("\n") and candidate.begins_with(clean_text):
+		if candidate != "@Browse..." and not candidate.begins_with("res://") and not clean_text.contains(" ") and not clean_text.contains("\n") and candidate.begins_with(clean_text):
 			clean_text = candidate
 	
 	_hide_autocomplete()
