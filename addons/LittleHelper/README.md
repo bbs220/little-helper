@@ -20,7 +20,7 @@
 
 ## ✨ Features
 
-- **🎮 24 Native Engine Tools:** Live scene inspection, node creation/removal, scene instantiation, reparenting, property editing, resource creation, script writing/patching, signal wiring, project settings, ClassDB reflection, GDScript evaluation, scene management, project execution, and debug log tailing.
+- **🎮 25 Native Engine Tools:** Live scene inspection, node creation/removal, scene instantiation, reparenting, property editing, resource creation, script writing/patching, project-wide text/regex search, signal wiring, project settings, ClassDB reflection, GDScript evaluation, scene management, project execution, and debug log tailing.
 - **🤖 In-Engine Agent Tool Calling:** Multi-turn autonomous tool calling inside In-Engine Chat across OpenAI, Anthropic, Gemini, DeepSeek, Ollama, and Custom endpoints—with auto-execution for read/inspect tools, inline **Allow / Allow All / Deny** confirmation cards for scene/code edits, collapsible **Tools** activity logs, and a Settings toggle.
 - **⚡ Real-Time Streaming & Wave-Dots Thinking:** Zero-dependency `HTTPClient` SSE/NDJSON token streaming with an inline animated wave-dots indicator, partial-reply preservation on **Stop**, and collapsible `▸ Thinking` blocks for exposed reasoning across providers.
 - **💬 Modern Chat Bubbles & Native Code Cards:** Left/right bubble layout with Markdown-to-BBCode formatting, Godot Editor `CodeEdit` syntax-highlighted blocks (`Copy` / `Apply` / `Save`, diff confirmation preview + `[Revert]`), inline `Edit` / `Retry` / `Copy` actions, and toggleable relative/full timestamps.
@@ -145,7 +145,7 @@ Type `/` in the prompt input to open the command autocomplete menu:
 | `/select` | `/select <node_path>` | Select and focus a node in the scene tree & inspector |
 | `/tree` | `/tree` | View full scene hierarchy |
 | `/inspect` | `/inspect <node_path>` | Inspect node properties, transform, and script |
-| `/tools` | `/tools` | List all 24 registered engine & MCP tools |
+| `/tools` | `/tools` | List all 25 registered engine & MCP tools |
 | `/doc` | `/doc <class>[.<symbol>]` | Fetch Godot 4 class/method API documentation |
 | `/script` | `/script` | Inspect currently active GDScript in script editor |
 | `/save` | `/save [all]` | Save the active scene (or `/save all` for all open scenes) |
@@ -170,7 +170,7 @@ Open Godot's Command Palette and type `LittleHelper` to trigger quick editor act
 
 ## 🧰 Registered MCP Tools
 
-When connected via MCP, external agents have access to 24 real-time tools:
+When connected via MCP, external agents have access to 25 real-time tools:
 
 ### Scene & Node Hierarchy
 1. `get_selected_nodes`: Get currently selected editor nodes.
@@ -193,14 +193,15 @@ When connected via MCP, external agents have access to 24 real-time tools:
 16. `stop_project`: Kill the running debug instance.
 17. `get_debug_logs`: Tail the Godot engine log file (`user://logs/godot.log`).
 18. `project_setting`: Get, set, or search project settings in `project.godot`.
+19. `search_project`: Search text or regex patterns across `.gd`, `.tscn`, `.tres`, and config files under `res://`.
 
 ### Reflection & Code Execution
-19. `get_class_info`: Query Godot's built-in `ClassDB` for methods, properties, and signals.
-20. `get_documentation`: Inspect full Godot 4 API documentation with exact method signatures and property types.
-21. `read_script`: Read source code of any GDScript with optional line ranges.
-22. `write_script`: Write or create complete GDScript files directly on disk and open them in Script Editor.
-23. `patch_script`: Replace targeted code blocks or functions in existing scripts.
-24. `execute_code`: Execute a dynamic GDScript snippet or expression inside the editor with scene root access.
+20. `get_class_info`: Query Godot's built-in `ClassDB` for methods, properties, and signals.
+21. `get_documentation`: Inspect full Godot 4 API documentation with exact method signatures and property types.
+22. `read_script`: Read source code of any GDScript with optional line ranges.
+23. `write_script`: Write or create complete GDScript files directly on disk and open them in Script Editor.
+24. `patch_script`: Replace targeted code blocks or functions in existing scripts.
+25. `execute_code`: Execute a dynamic GDScript snippet or expression inside the editor with scene root access.
 
 ---
 

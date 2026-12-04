@@ -185,7 +185,7 @@ func _setup_thinking_and_instructions_ui() -> void:
 
 	_dock.enable_tools_check = CheckBox.new()
 	_dock.enable_tools_check.name = "EnableToolsCheck"
-	_dock.enable_tools_check.text = "Enable agent tool calling (24 editor tools)"
+	_dock.enable_tools_check.text = "Enable agent tool calling (25 editor tools)"
 	_dock.enable_tools_check.tooltip_text = "Allow In-Engine AI to inspect scenes/scripts/logs and propose UndoRedo edits (mutating tools prompt for confirmation)"
 	_dock.enable_tools_check.button_pressed = true
 	prefs_box.add_child(_dock.enable_tools_check)

@@ -92,12 +92,47 @@ static func get_tools() -> Array[Dictionary]:
 				},
 				"required": []
 			}
+		},
+		{
+			"name": "search_project",
+			"description": "Searches text or regex patterns across project source, scene, resource, and config files under res:// (skipping .godot/, .uid, .import).",
+			"parameters": {
+				"type": "object",
+				"properties": {
+					"query": {
+						"type": "string",
+						"description": "Text or regex pattern to search for."
+					},
+					"directory": {
+						"type": "string",
+						"description": "Optional subdirectory under res:// to search (default 'res://')."
+					},
+					"extensions": {
+						"type": "array",
+						"items": {"type": "string"},
+						"description": "Optional file extensions without dot (default: gd, tscn, tres, cfg, json, md, txt, gdshader, shader)."
+					},
+					"use_regex": {
+						"type": "boolean",
+						"description": "Treat query as a regular expression (default false)."
+					},
+					"case_sensitive": {
+						"type": "boolean",
+						"description": "Case-sensitive search (default false)."
+					},
+					"max_results": {
+						"type": "integer",
+						"description": "Maximum matching lines to return (default 50, max 200)."
+					}
+				},
+				"required": ["query"]
+			}
 		}
 	]
 
 
 static func has_tool(tool_name: String) -> bool:
-	return tool_name in ["save_scene", "open_scene", "run_project", "stop_project", "get_debug_logs", "project_setting"]
+	return tool_name in ["save_scene", "open_scene", "run_project", "stop_project", "get_debug_logs", "project_setting", "search_project"]
 
 
 static func execute(tool_name: String, args: Dictionary) -> Dictionary:
@@ -114,6 +149,8 @@ static func execute(tool_name: String, args: Dictionary) -> Dictionary:
 			return _get_debug_logs(args)
 		"project_setting":
 			return _project_setting(args)
+		"search_project":
+			return _search_project(args)
 	return {"error": "Tool '%s' not found in ProjectTools" % tool_name}
 
 
@@ -291,4 +328,114 @@ static func _project_setting(args: Dictionary) -> Dictionary:
 		}
 	
 	return {"error": "Project setting not found: '%s'" % setting_name}
+
+
+static func _search_project(args: Dictionary) -> Dictionary:
+	var query: String = str(args.get("query", ""))
+	if query.strip_edges().is_empty():
+		return {"error": "Parameter 'query' is required and cannot be empty."}
+
+	var raw_dir: String = str(args.get("directory", "res://")).strip_edges()
+	if raw_dir.is_empty():
+		raw_dir = "res://"
+	if not raw_dir.begins_with("res://"):
+		raw_dir = "res://" + raw_dir.trim_prefix("/")
+	if raw_dir.contains(".."):
+		return {"error": "Invalid directory path: '..' is not allowed."}
+	if not DirAccess.dir_exists_absolute(raw_dir):
+		return {"error": "Directory does not exist: '%s'" % raw_dir}
+
+	var default_exts: Array[String] = ["gd", "tscn", "tres", "cfg", "json", "md", "txt", "gdshader", "shader"]
+	var allowed_exts: Array[String] = []
+	var raw_exts = args.get("extensions", null)
+	if raw_exts is Array and not raw_exts.is_empty():
+		for ext in raw_exts:
+			var clean := str(ext).strip_edges().trim_prefix(".").to_lower()
+			if not clean.is_empty():
+				allowed_exts.append(clean)
+	else:
+		allowed_exts = default_exts
+
+	var use_regex: bool = bool(args.get("use_regex", false))
+	var case_sensitive: bool = bool(args.get("case_sensitive", false))
+	var max_results: int = clampi(int(args.get("max_results", 50)), 1, 200)
+
+	var regex: RegEx = null
+	if use_regex:
+		regex = RegEx.new()
+		var pattern := query if case_sensitive else ("(?i)" + query)
+		if regex.compile(pattern) != OK:
+			return {"error": "Invalid regular expression: '%s'" % query}
+
+	var files: Array[String] = []
+	_collect_searchable_files(raw_dir, allowed_exts, files)
+	files.sort()
+
+	var matches: Array[Dictionary] = []
+	var truncated := false
+	var files_scanned := 0
+	var needle := query if case_sensitive else query.to_lower()
+
+	for file_path in files:
+		if truncated:
+			break
+		var fa := FileAccess.open(file_path, FileAccess.READ)
+		if not fa:
+			continue
+		if fa.get_length() > 524288:
+			fa.close()
+			continue
+		files_scanned += 1
+		var line_num := 0
+		while not fa.eof_reached():
+			line_num += 1
+			var line_text := fa.get_line()
+			var matched := false
+			if use_regex:
+				matched = regex.search(line_text) != null
+			elif case_sensitive:
+				matched = line_text.contains(needle)
+			else:
+				matched = line_text.to_lower().contains(needle)
+			if matched:
+				var preview := line_text.strip_edges()
+				if preview.length() > 200:
+					preview = preview.substr(0, 197) + "..."
+				matches.append({
+					"file": file_path,
+					"line": line_num,
+					"text": preview
+				})
+				if matches.size() >= max_results:
+					truncated = true
+					break
+		fa.close()
+
+	return {
+		"query": query,
+		"directory": raw_dir,
+		"files_scanned": files_scanned,
+		"match_count": matches.size(),
+		"truncated": truncated,
+		"matches": matches
+	}
+
+
+static func _collect_searchable_files(dir_path: String, allowed_exts: Array[String], out_files: Array[String]) -> void:
+	var dir := DirAccess.open(dir_path)
+	if not dir:
+		return
+	dir.list_dir_begin()
+	var item := dir.get_next()
+	while not item.is_empty():
+		if not item.begins_with("."):
+			var full := dir_path.path_join(item) if dir_path != "res://" else ("res://" + item)
+			if dir.current_is_dir():
+				_collect_searchable_files(full, allowed_exts, out_files)
+			else:
+				var ext := item.get_extension().to_lower()
+				if ext != "uid" and ext != "import" and allowed_exts.has(ext):
+					out_files.append(full)
+		item = dir.get_next()
+	dir.list_dir_end()
 

@@ -12,6 +12,7 @@ const SAFE_READ_TOOLS: Array[String] = [
 	"get_class_info",
 	"read_script",
 	"get_documentation",
+	"search_project",
 ]
 
 
@@ -49,6 +50,8 @@ static func format_tool_summary(tool_name: String, args: Dictionary) -> String:
 			return "%s (%s)" % [tool_name, "%s.%s" % [cn, sym] if not sym.is_empty() else cn]
 		"project_setting":
 			return "project_setting (%s)" % str(args.get("setting", ""))
+		"search_project":
+			return "search_project (\"%s\")" % str(args.get("query", ""))
 		"execute_code":
 			var code := str(args.get("code", "")).strip_edges().replace("\n", " ")
 			if code.length() > 60:
