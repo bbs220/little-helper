@@ -145,11 +145,13 @@ size_flags_horizontal = 3
 metadata/_edit_lock_ = true
 
 [node name="ClearButton" type="Button" parent="VBoxContainer/HeaderBox" unique_id=1555812603]
-custom_minimum_size = Vector2(0, 28)
+custom_minimum_size = Vector2(28, 28)
 layout_mode = 2
 size_flags_vertical = 4
-text = "Clear"
+tooltip_text = "Clear current chat thread"
 icon = SubResource("ImageTexture_utd0q")
+flat = true
+icon_alignment = 1
 metadata/_edit_lock_ = true
 
 [node name="ChatScroll" type="ScrollContainer" parent="VBoxContainer" unique_id=593501875]

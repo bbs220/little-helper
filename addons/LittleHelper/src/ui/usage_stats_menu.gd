@@ -74,10 +74,11 @@ func refresh() -> void:
 	var ctx: Dictionary = _llm_client.get_context_stats()
 	var sess_total := int(sess.get("total_tokens", 0))
 	_usage_stats_button.text = "%s tok" % format_token_count(sess_total)
-	_usage_stats_button.tooltip_text = "Session: %d tok (%d reqs)\nLast Turn: %d in / %d out\nHistory: %d/%d msgs (~%d est. tok)" % [
+	_usage_stats_button.tooltip_text = "Session: %d tok (%d reqs)\nLast Turn: %d in / %d out\nThread: %d/%d saved (LLM window: %d/%d, ~%d est. tok)" % [
 		sess_total, int(sess.get("requests", 0)),
 		int(last.get("prompt_tokens", 0)), int(last.get("completion_tokens", 0)),
-		int(ctx.get("messages", 0)), int(ctx.get("max_messages", 10)), int(ctx.get("est_tokens", 0))
+		int(ctx.get("messages", 0)), int(ctx.get("max_messages", 60)),
+		int(ctx.get("api_messages", 0)), int(ctx.get("api_max", 8)), int(ctx.get("est_tokens", 0))
 	]
 
 
@@ -110,7 +111,7 @@ func _on_usage_stats_pressed() -> void:
 	_usage_popup.add_item("Active: %s (%s)" % [m_name, p_name], 0)
 	_usage_popup.add_item("Last Turn: %d in / %d out (%d total)" % [int(last.get("prompt_tokens", 0)), int(last.get("completion_tokens", 0)), int(last.get("total_tokens", 0))], 1)
 	_usage_popup.add_item("Session Total: %d tok (%d requests)" % [int(sess.get("total_tokens", 0)), int(sess.get("requests", 0))], 2)
-	_usage_popup.add_item("Chat History: %d/%d msgs (~%d est. tok)" % [int(ctx.get("messages", 0)), int(ctx.get("max_messages", 10)), int(ctx.get("est_tokens", 0))], 3)
+	_usage_popup.add_item("Thread: %d/%d saved | LLM Window: %d/%d (~%d est. tok)" % [int(ctx.get("messages", 0)), int(ctx.get("max_messages", 60)), int(ctx.get("api_messages", 0)), int(ctx.get("api_max", 8)), int(ctx.get("est_tokens", 0))], 3)
 	_usage_popup.add_separator()
 	_usage_popup.add_item("Copy Usage Summary", 100)
 	var copy_ic: Texture2D = _icons.get_svg_icon(IconLoader.COPY_SVG, 14) if _icons else null

@@ -57,6 +57,7 @@ const DockTheme = preload("res://addons/LittleHelper/src/ui/dock_theme.gd")
 const PromptComposer = preload("res://addons/LittleHelper/src/ui/prompt_composer.gd")
 const ScriptApplyHelper = preload("res://addons/LittleHelper/src/ui/script_apply_helper.gd")
 const UsageStatsMenu = preload("res://addons/LittleHelper/src/ui/usage_stats_menu.gd")
+const ThreadSwitcherMenu = preload("res://addons/LittleHelper/src/ui/thread_switcher_menu.gd")
 
 var _icons = null
 var _settings = null
@@ -65,6 +66,7 @@ var _llm_client: Node = null
 var _composer = null
 var _script_apply = null
 var _usage_stats = null
+var _thread_switcher = null
 
 var _is_busy: bool = false
 var _spin_tween: Tween = null
@@ -141,7 +143,13 @@ func _ready() -> void:
 		_llm_client.request_failed.connect(_on_llm_error)
 		_llm_client.status_changed.connect(_on_llm_status_changed)
 		_llm_client.usage_updated.connect(_on_llm_usage_updated)
+		_llm_client.thread_changed.connect(func(_tid: String, title: String):
+			if _thread_switcher:
+				_thread_switcher.refresh_title(title)
+		)
 
+	_thread_switcher = ThreadSwitcherMenu.new()
+	_thread_switcher.setup(self, $VBoxContainer/HeaderBox as HBoxContainer, status_box, _llm_client, _icons, _on_thread_reloaded)
 	_usage_stats.setup(self, $VBoxContainer/HeaderBox as HBoxContainer, clear_button, provider_option, model_input, _llm_client, _icons)
 	_settings.load_settings()
 
@@ -236,6 +244,8 @@ func _update_button_icons() -> void:
 		close_settings_button.text = ""
 	if _usage_stats:
 		_usage_stats.update_icon()
+	if _thread_switcher:
+		_thread_switcher.update_icons()
 
 
 func _assign_button_icon(btn: Button, svg_path: String, fallback_theme: String, sz: int) -> void:
@@ -294,10 +304,11 @@ func _show_header_brand() -> void:
 		status_icon.rotation = 0.0
 		status_icon.visible = (status_icon.texture != null)
 	if is_instance_valid(status_label):
-		status_label.text = "LittleHelper"
+		status_label.text = ""
 		status_label.tooltip_text = ""
-		status_label.add_theme_color_override("font_color", Color(0.45, 0.80, 0.98, 0.95))
-		status_label.visible = true
+		status_label.visible = false
+	if _thread_switcher:
+		_thread_switcher.set_controls_visible(true)
 
 
 func set_idle() -> void:
@@ -329,6 +340,8 @@ func set_error(message: String = "Error") -> void:
 		status_label.tooltip_text = message
 		status_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45, 1.0))
 		status_label.visible = not message.is_empty()
+	if _thread_switcher:
+		_thread_switcher.set_controls_visible(false)
 	_update_send_button_state()
 
 
@@ -399,7 +412,7 @@ func _on_prompt_submitted(text: String) -> void:
 	var is_mcp_mode := is_instance_valid(mode_option) and mode_option.selected == 1
 	var hist_idx_before := -1
 	if not cmd_res.get("handled", false) and not is_mcp_mode and _llm_client and _llm_client.has_method("get_history_count"):
-		hist_idx_before = mini(_llm_client.get_history_count(), 9)
+		hist_idx_before = mini(_llm_client.get_history_count(), 59)
 	
 	_append_message("You", display_text, true, "", hist_idx_before, display_text, false, false, -1, attached_snapshot, clean_text)
 	
@@ -956,7 +969,7 @@ func _retry_message_turn(turn_idx: int) -> void:
 	_chat_turns = _chat_turns.slice(0, turn_idx)
 	_rebuild_chat_history()
 	var next_hist_idx: int = int(_llm_client.get_history_count()) if _llm_client and _llm_client.has_method("get_history_count") else -1
-	_dispatch_prompt_to_llm(prompt_to_retry, mini(next_hist_idx, 9) if next_hist_idx >= 0 else -1, atts_to_retry)
+	_dispatch_prompt_to_llm(prompt_to_retry, mini(next_hist_idx, 59) if next_hist_idx >= 0 else -1, atts_to_retry)
 
 
 func _edit_message_turn(turn_idx: int) -> void:
@@ -978,6 +991,28 @@ func _edit_message_turn(turn_idx: int) -> void:
 	for a in saved_atts:
 		_composer.add_chip(str(a), false)
 	_composer.set_prompt_text(prompt_to_edit, true)
+
+
+func clear_all_chat_threads() -> void:
+	if _is_busy:
+		return
+	if _llm_client and _llm_client.has_method("clear_all_threads"):
+		_llm_client.clear_all_threads()
+	_on_thread_reloaded()
+
+
+func _on_thread_reloaded() -> void:
+	_clear_streaming_bubble()
+	_clear_message_list()
+	_code_blocks.clear()
+	_chat_turns.clear()
+	_active_prompt_text = ""
+	_active_prompt_attachments.clear()
+	_active_prompt_hist_idx = -1
+	set_idle()
+	_restore_chat_history()
+	if _usage_stats:
+		_usage_stats.refresh()
 
 
 func _restore_chat_history() -> void:
