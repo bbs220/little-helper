@@ -348,17 +348,18 @@ func _on_send_pressed() -> void:
 		_active_prompt_text = ""
 		_active_prompt_attachments.clear()
 		_active_prompt_hist_idx = -1
+		var partial_ckpt: int = int(_llm_client.commit_active_turn_checkpoint()) if (_llm_client and _llm_client.has_method("commit_active_turn_checkpoint")) else -1
 		if _llm_client and _llm_client.has_method("cancel_request"):
 			_llm_client.cancel_request()
 		else:
 			set_idle()
 		if not partial_text.is_empty():
 			var cancelled_md := partial_text + "\n\n*[Cancelled]*"
-			_append_message("LittleHelper", cancelled_md, true, cancelled_prompt, cancelled_idx, partial_text, false, true, -1, cancelled_atts, "", partial_thinking, partial_tools)
+			_append_message("LittleHelper", cancelled_md, true, cancelled_prompt, cancelled_idx, partial_text, false, true, -1, cancelled_atts, "", partial_thinking, partial_tools, partial_ckpt)
 		elif not partial_thinking.is_empty():
-			_append_message("LittleHelper", "*[Cancelled during thinking]*", true, cancelled_prompt, cancelled_idx, partial_thinking, false, true, -1, cancelled_atts, "", partial_thinking, partial_tools)
+			_append_message("LittleHelper", "*[Cancelled during thinking]*", true, cancelled_prompt, cancelled_idx, partial_thinking, false, true, -1, cancelled_atts, "", partial_thinking, partial_tools, partial_ckpt)
 		elif not cancelled_prompt.is_empty():
-			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.", false, false, -1, cancelled_atts, "", "", partial_tools)
+			_append_message("LittleHelper", "[color=#999999]Request cancelled.[/color]", true, cancelled_prompt, cancelled_idx, "Request cancelled.", false, false, -1, cancelled_atts, "", "", partial_tools, partial_ckpt)
 		return
 	_on_prompt_submitted(prompt_input.text)
 
@@ -645,7 +646,8 @@ func _on_llm_response(text: String) -> void:
 	_active_prompt_text = ""
 	_active_prompt_attachments.clear()
 	_active_prompt_hist_idx = -1
-	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true, -1, atts_used, "", final_thinking, final_tools)
+	var ckpt_id: int = int(_llm_client.get_last_checkpoint_id()) if (_llm_client and _llm_client.has_method("get_last_checkpoint_id")) else -1
+	_append_message("LittleHelper", text, true, prompt_used, hist_idx, text, false, true, -1, atts_used, "", final_thinking, final_tools, ckpt_id)
 
 
 func _on_llm_error(error_msg: String) -> void:
@@ -653,6 +655,7 @@ func _on_llm_error(error_msg: String) -> void:
 	var partial_text := _streaming_text.strip_edges()
 	var partial_thinking := _streaming_thinking.strip_edges()
 	var partial_tools := _streaming_tool_lines.duplicate()
+	var partial_ckpt: int = int(_llm_client.commit_active_turn_checkpoint()) if (_llm_client and _llm_client.has_method("commit_active_turn_checkpoint")) else -1
 	_clear_streaming_bubble()
 	var prompt_used := _active_prompt_text
 	var atts_used := _active_prompt_attachments.duplicate()
@@ -662,11 +665,11 @@ func _on_llm_error(error_msg: String) -> void:
 	_active_prompt_hist_idx = -1
 	if not partial_text.is_empty():
 		var err_md := partial_text + "\n\n> *Stream interrupted: %s*" % error_msg
-		_append_message("LittleHelper", err_md, true, prompt_used, hist_idx, partial_text, false, true, -1, atts_used, "", partial_thinking, partial_tools)
+		_append_message("LittleHelper", err_md, true, prompt_used, hist_idx, partial_text, false, true, -1, atts_used, "", partial_thinking, partial_tools, partial_ckpt)
 	elif not partial_thinking.is_empty():
-		_append_message("LittleHelper", "> *Stream interrupted during thinking: %s*" % error_msg, true, prompt_used, hist_idx, partial_thinking, false, true, -1, atts_used, "", partial_thinking, partial_tools)
+		_append_message("LittleHelper", "> *Stream interrupted during thinking: %s*" % error_msg, true, prompt_used, hist_idx, partial_thinking, false, true, -1, atts_used, "", partial_thinking, partial_tools, partial_ckpt)
 	else:
-		_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used, "", "", partial_tools)
+		_append_message("LittleHelper", "[color=#ff7777]%s[/color]" % error_msg, true, prompt_used, hist_idx, error_msg, false, false, -1, atts_used, "", "", partial_tools, partial_ckpt)
 	get_tree().create_timer(4.0).timeout.connect(func():
 		if is_instance_valid(self):
 			set_idle()
@@ -760,9 +763,12 @@ func _apply_scroll_to_bottom() -> void:
 		chat_scroll.scroll_vertical = int(ceilf(vbar.max_value))
 
 
-func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1, attachments: Array[String] = [], edit_text: String = "", thinking: String = "", tool_summaries: Array[String] = []) -> void:
+func _append_message(sender: String, message: String, show_actions: bool = true, retry_prompt: String = "", llm_hist_idx: int = -1, raw_copy: String = "", is_greeting: bool = false, is_markdown: bool = false, timestamp: int = -1, attachments: Array[String] = [], edit_text: String = "", thinking: String = "", tool_summaries: Array[String] = [], checkpoint_id: int = -1) -> void:
 	var copy_text := raw_copy if not raw_copy.is_empty() else message
 	var resolved_ts := timestamp if timestamp >= 0 else (int(Time.get_unix_time_from_system()) if show_actions else 0)
+	var ckpt_count := 0
+	if checkpoint_id >= 0 and _llm_client and _llm_client.has_method("get_checkpoint_info"):
+		ckpt_count = int(_llm_client.get_checkpoint_info(checkpoint_id).get("count", 0))
 	var turn := {
 		"sender": sender,
 		"message": message,
@@ -777,6 +783,9 @@ func _append_message(sender: String, message: String, show_actions: bool = true,
 		"timestamp": resolved_ts,
 		"thinking": thinking.strip_edges(),
 		"tool_summaries": tool_summaries.duplicate(),
+		"checkpoint_id": checkpoint_id if ckpt_count > 0 else -1,
+		"checkpoint_count": ckpt_count,
+		"checkpoint_reverted": false,
 	}
 	var turn_idx := _chat_turns.size()
 	_chat_turns.append(turn)
@@ -889,12 +898,38 @@ func _on_chat_meta_clicked(meta) -> void:
 	elif meta_str.begins_with("revert_apply:"):
 		var backup_idx := int(meta_str.substr(13))
 		_script_apply.revert_script_apply(backup_idx)
+	elif meta_str.begins_with("revert_turn:"):
+		var parts := meta_str.split(":")
+		if parts.size() >= 3:
+			_revert_turn_checkpoint(int(parts[1]), int(parts[2]))
 	elif meta_str.begins_with("new_script:"):
 		var idx := int(meta_str.substr(11))
 		if idx >= 0 and idx < _code_blocks.size():
 			_script_apply.save_code_as_new_script(_code_blocks[idx])
 	elif meta_str.begins_with("https://") or meta_str.begins_with("http://"):
 		OS.shell_open(meta_str)
+
+
+func _revert_turn_checkpoint(turn_idx: int, ckpt_id: int) -> void:
+	if not _llm_client or not _llm_client.has_method("revert_turn_checkpoint"):
+		return
+	var res: Dictionary = _llm_client.revert_turn_checkpoint(ckpt_id)
+	if res.has("error"):
+		_append_message("LittleHelper", "[color=#ffcc66]%s[/color]" % str(res["error"]), false)
+		return
+	if turn_idx >= 0 and turn_idx < _chat_turns.size():
+		_chat_turns[turn_idx]["checkpoint_reverted"] = true
+		_rebuild_chat_history()
+	var msgs: Array[String] = []
+	for p in res.get("restored", []):
+		msgs.append("restored [b]%s[/b]" % str(p).get_file())
+	for p in res.get("deleted", []):
+		msgs.append("removed new [b]%s[/b]" % str(p).get_file())
+	var summary := ", ".join(msgs) if not msgs.is_empty() else "no changes"
+	if bool(res.get("success", false)):
+		_append_message("LittleHelper", "[color=#66ccff]Reverted turn script edits (%s).[/color]" % summary, false)
+	else:
+		_append_message("LittleHelper", "[color=#ff7777]Partial revert (%s): %s[/color]" % [summary, "; ".join(res.get("errors", []))], false)
 
 
 func _copy_message_turn(turn_idx: int) -> void:

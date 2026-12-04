@@ -321,6 +321,23 @@ static func _create_ai_row(
 		if has_retry:
 			actions.add_child(_make_ghost_icon_button("Retry response", IconLoader.CIRCLE_ARROW_SVG, bot_tint, icons, retry_cb.bind(turn_idx)))
 		actions.add_child(_make_ghost_icon_button("Copy message", IconLoader.COPY_SVG, bot_tint, icons, copy_cb.bind(turn_idx)))
+		var ckpt_id := int(turn.get("checkpoint_id", -1))
+		if ckpt_id >= 0 and meta_cb.is_valid():
+			var ckpt_count := int(turn.get("checkpoint_count", 1))
+			var is_reverted := bool(turn.get("checkpoint_reverted", false))
+			var rev_btn := Button.new()
+			rev_btn.name = "RevertTurnBtn"
+			rev_btn.flat = true
+			rev_btn.disabled = is_reverted
+			rev_btn.mouse_default_cursor_shape = Control.CURSOR_ARROW if is_reverted else Control.CURSOR_POINTING_HAND
+			rev_btn.text = "Reverted" if is_reverted else ("Revert Turn (%d)" % ckpt_count)
+			rev_btn.tooltip_text = "Already reverted" if is_reverted else "Revert %d script file(s) modified during this turn" % ckpt_count
+			rev_btn.add_theme_font_size_override("font_size", 11)
+			rev_btn.add_theme_color_override("font_color", Color(0.55, 0.62, 0.70, 0.55) if is_reverted else Color(1.0, 0.78, 0.42, 0.90))
+			rev_btn.add_theme_color_override("font_hover_color", Color(1.0, 0.90, 0.65, 1.0))
+			rev_btn.add_theme_color_override("font_disabled_color", Color(0.55, 0.62, 0.70, 0.55))
+			rev_btn.pressed.connect(func(): meta_cb.call("revert_turn:%d:%d" % [turn_idx, ckpt_id]))
+			actions.add_child(rev_btn)
 		var unix_ts := int(turn.get("timestamp", 0))
 		if unix_ts > 0:
 			actions.add_child(_make_timestamp_button(unix_ts, bot_tint, show_timestamps))
