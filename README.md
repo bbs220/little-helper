@@ -34,7 +34,7 @@
 - **⌨️ Editor Command Palette:** Press `Ctrl+Shift+P` inside Godot for quick actions (`LittleHelper: Focus Dock`, `LittleHelper: Open Settings`, `LittleHelper: Check for Updates`).
 - **💾 Persistent Chat Sessions:** Chat history (including timestamps, thinking traces, and tool summaries) persists automatically across editor restarts in `user://little_helper_chat_history.json`.
 - **⚡ Slash Commands:** Quick editor shortcuts with autocompletion (`/selected`, `/select`, `/tree`, `/inspect`, `/tools`, `/doc`, `/script`, `/save`, `/open`, `/remove`, `/run`, `/stop`, `/logs`, `/setting`, `/eval`, `/clear`).
-- **🔒 Secure Credentials:** API keys are stored exclusively in `user://little_helper_settings.cfg`—never in `res://` or source control.
+- **🔒 Secure Credentials:** API keys are stored exclusively in `user://little_helper/settings.cfg`—never in `res://` or source control.
 - **📦 Zero External Dependencies:** In-engine streaming and chat use Godot's native `HTTPClient` / `HTTPRequest`. The MCP bridge uses standard Node.js built-ins (`net`, `readline`). No `npm install` or third-party packages required.
 
 ---
