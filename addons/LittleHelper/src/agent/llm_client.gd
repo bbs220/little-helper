@@ -19,6 +19,7 @@ const ProviderCodec = preload("res://addons/LittleHelper/src/agent/provider_code
 const StreamTransport = preload("res://addons/LittleHelper/src/agent/stream_transport.gd")
 const ToolAgent = preload("res://addons/LittleHelper/src/agent/tool_agent.gd")
 const ToolRegistry = preload("res://addons/LittleHelper/src/core/tool_registry.gd")
+const TurnCheckpoints = preload("res://addons/LittleHelper/src/agent/turn_checkpoints.gd")
 const MAX_TOOL_ITERATIONS := 8
 
 var _transport = null
@@ -29,6 +30,8 @@ var _last_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "tota
 var _session_usage: Dictionary = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "requests": 0}
 var _last_thinking: String = ""
 var _last_tool_summaries: Array[String] = []
+var _turn_checkpoints = TurnCheckpoints.new()
+var _last_checkpoint_id: int = -1
 var _agent_active: bool = false
 var _agent_settings: Dictionary = {}
 var _agent_sys_prompt: String = ""
@@ -133,6 +136,8 @@ func send_chat(user_prompt: String) -> void:
 	_cancelled = false
 	_last_thinking = ""
 	_last_tool_summaries.clear()
+	_last_checkpoint_id = -1
+	_turn_checkpoints.begin_turn()
 	_reset_agent_state()
 	_agent_active = true
 	_agent_settings = settings.duplicate(true)
@@ -433,11 +438,17 @@ func _execute_and_record_tool(tc: Dictionary, approved: bool) -> void:
 	if approved:
 		tool_call_started.emit(cid, tool_name, summary, _agent_iteration)
 		var exec_args := ToolAgent.coerce_tool_args_for_execution(tool_name, raw_args)
+		var is_script_edit := tool_name in ["write_script", "patch_script"]
+		var edit_path := str(exec_args.get("file_path", "")) if is_script_edit else ""
+		if is_script_edit:
+			_turn_checkpoints.snapshot_before_edit(edit_path)
 		result = ToolRegistry.execute_tool(tool_name, exec_args)
 		if result.has("error"):
 			status = "error"
 			_agent_tool_summaries.append("✗ %s — %s" % [summary, str(result["error"])])
 		else:
+			if is_script_edit:
+				_turn_checkpoints.mark_edit_succeeded(edit_path)
 			_agent_tool_summaries.append("✓ %s" % summary)
 	else:
 		status = "denied"
@@ -459,6 +470,7 @@ func _execute_and_record_tool(tc: Dictionary, approved: bool) -> void:
 func _finalize_success(reply_text: String, turn_usage: Dictionary, thinking_text: String = "", tool_summaries: Array[String] = []) -> void:
 	_last_thinking = thinking_text.strip_edges()
 	_last_tool_summaries = tool_summaries.duplicate()
+	_last_checkpoint_id = _turn_checkpoints.commit_turn()
 	var hist_entry := {
 		"role": "assistant",
 		"content": reply_text,
@@ -487,6 +499,23 @@ func get_last_thinking() -> String:
 
 func get_last_tool_summaries() -> Array[String]:
 	return _last_tool_summaries.duplicate()
+
+
+func get_last_checkpoint_id() -> int:
+	return _last_checkpoint_id
+
+
+func commit_active_turn_checkpoint() -> int:
+	_last_checkpoint_id = _turn_checkpoints.commit_turn()
+	return _last_checkpoint_id
+
+
+func get_checkpoint_info(checkpoint_id: int) -> Dictionary:
+	return _turn_checkpoints.get_checkpoint_info(checkpoint_id)
+
+
+func revert_turn_checkpoint(checkpoint_id: int) -> Dictionary:
+	return _turn_checkpoints.revert_checkpoint(checkpoint_id)
 
 
 func get_last_usage() -> Dictionary:

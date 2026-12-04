@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://b8d8q3jh0m7k6"]
 
-[ext_resource type="Script" path="res://addons/LittleHelper/demo/demo.gd" id="1_demo"]
+[ext_resource type="Script" uid="uid://bmkive7sy4bx7" path="res://addons/LittleHelper/demo/demo.gd" id="1_demo"]
 
 [node name="Demo" type="Control" unique_id=1203125346]
 layout_mode = 3
