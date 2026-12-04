@@ -32,6 +32,7 @@ var _last_thinking: String = ""
 var _last_tool_summaries: Array[String] = []
 var _turn_checkpoints = TurnCheckpoints.new()
 var _last_checkpoint_id: int = -1
+var _context_window: int = ChatHistoryStore.MAX_API_CONTEXT_MESSAGES
 var _agent_active: bool = false
 var _agent_settings: Dictionary = {}
 var _agent_sys_prompt: String = ""
@@ -226,7 +227,8 @@ func _dispatch_agent_iteration() -> void:
 	var endpoint: String = str(_agent_settings.get("endpoint", "")).strip_edges()
 	var temperature: float = float(_agent_settings.get("temperature", 0.7))
 	var thinking_level: int = int(_agent_settings.get("thinking_level", 0))
-	var api_history: Array[Dictionary] = ChatHistoryStore.get_api_history(_history)
+	_context_window = clampi(int(_agent_settings.get("context_window", ChatHistoryStore.MAX_API_CONTEXT_MESSAGES)), 2, ChatHistoryStore.MAX_SAVED_MESSAGES)
+	var api_history: Array[Dictionary] = ChatHistoryStore.get_api_history(_history, _context_window)
 
 	var headers: PackedStringArray = []
 	var body_dict: Dictionary = {}
@@ -586,8 +588,12 @@ func get_session_usage() -> Dictionary:
 	return _session_usage.duplicate()
 
 
+func set_context_window(window_size: int) -> void:
+	_context_window = clampi(window_size, 2, ChatHistoryStore.MAX_SAVED_MESSAGES)
+
+
 func get_context_stats() -> Dictionary:
-	return ChatHistoryStore.get_context_stats(_history)
+	return ChatHistoryStore.get_context_stats(_history, _context_window)
 
 
 func reset_session_usage() -> void:

@@ -19,6 +19,7 @@ static func load_settings(path: String = "") -> Dictionary:
 			"endpoint": str(cfg.get_value("llm", "endpoint", "")),
 			"temperature": float(cfg.get_value("llm", "temperature", 0.7)),
 			"thinking_level": int(cfg.get_value("llm", "thinking_level", 0)),
+			"context_window": clampi(int(cfg.get_value("llm", "context_window", 8)), 2, 60),
 			"custom_instructions": str(cfg.get_value("llm", "custom_instructions", "")),
 			"enable_tools": bool(cfg.get_value("llm", "enable_tools", true))
 		}
@@ -29,6 +30,7 @@ static func load_settings(path: String = "") -> Dictionary:
 		"endpoint": "https://api.openai.com/v1/chat/completions",
 		"temperature": 0.7,
 		"thinking_level": 0,
+		"context_window": 8,
 		"custom_instructions": "",
 		"enable_tools": true
 	}

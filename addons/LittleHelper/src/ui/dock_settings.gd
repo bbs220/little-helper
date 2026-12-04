@@ -173,6 +173,20 @@ func _setup_thinking_and_instructions_ui() -> void:
 	_dock.thinking_level_option.tooltip_text = "Controls reasoning budget / effort on supported models (Gemini, OpenAI o-series/GPT-5, Claude, Ollama)"
 	behavior_box.add_child(_dock.thinking_level_option)
 
+	var ctx_label := Label.new()
+	ctx_label.text = "LLM Context Window (History Sent):"
+	_style_field_label(ctx_label)
+	behavior_box.add_child(ctx_label)
+
+	_dock.context_window_option = OptionButton.new()
+	_dock.context_window_option.add_item("4 messages (Ultra-low tokens)", 4)
+	_dock.context_window_option.add_item("8 messages (Balanced default)", 8)
+	_dock.context_window_option.add_item("12 messages (Extended)", 12)
+	_dock.context_window_option.add_item("16 messages (Deep context)", 16)
+	_dock.context_window_option.select(1)
+	_dock.context_window_option.tooltip_text = "How many recent messages are sent to the LLM per request (saved thread scrollback remains 60)"
+	behavior_box.add_child(_dock.context_window_option)
+
 	var label := Label.new()
 	label.text = "Custom Instructions / Project Persona:"
 	_style_field_label(label)
@@ -312,6 +326,9 @@ func load_settings() -> void:
 		
 		if is_instance_valid(_dock.thinking_level_option):
 			_dock.thinking_level_option.selected = clampi(int(config.get_value("llm", "thinking_level", 0)), 0, _dock.thinking_level_option.item_count - 1)
+		var ctx_win := int(config.get_value("llm", "context_window", 8))
+		_select_context_window(ctx_win)
+		_dock.set_context_window(ctx_win)
 		if is_instance_valid(_dock.custom_instructions_edit):
 			_dock.custom_instructions_edit.text = str(config.get_value("llm", "custom_instructions", ""))
 		if is_instance_valid(_dock.enable_tools_check):
@@ -334,6 +351,8 @@ func load_settings() -> void:
 		on_provider_selected(0, true)
 		if is_instance_valid(_dock.thinking_level_option):
 			_dock.thinking_level_option.selected = 0
+		_select_context_window(8)
+		_dock.set_context_window(8)
 		if is_instance_valid(_dock.enable_tools_check):
 			_dock.enable_tools_check.button_pressed = true
 		if is_instance_valid(_dock.show_tooltips_check):
@@ -344,6 +363,13 @@ func load_settings() -> void:
 		_dock.set_timestamps_enabled(true)
 		_dock.mcp_port_input.text = "9099"
 		update_mcp_snippet()
+
+
+func _select_context_window(window_size: int) -> void:
+	if not is_instance_valid(_dock.context_window_option):
+		return
+	var idx: int = int(_dock.context_window_option.get_item_index(window_size))
+	_dock.context_window_option.selected = idx if idx != -1 else _dock.context_window_option.get_item_index(8)
 
 
 func on_mode_selected(idx: int) -> void:
@@ -400,6 +426,12 @@ func save_settings() -> void:
 	config.set_value("llm", "temperature", _dock.temp_slider.value)
 	if is_instance_valid(_dock.thinking_level_option):
 		config.set_value("llm", "thinking_level", _dock.thinking_level_option.selected)
+	if is_instance_valid(_dock.context_window_option):
+		var win_id: int = int(_dock.context_window_option.get_selected_id())
+		if win_id <= 0:
+			win_id = 8
+		config.set_value("llm", "context_window", win_id)
+		_dock.set_context_window(win_id)
 	if is_instance_valid(_dock.custom_instructions_edit):
 		config.set_value("llm", "custom_instructions", _dock.custom_instructions_edit.text.strip_edges())
 	if is_instance_valid(_dock.enable_tools_check):

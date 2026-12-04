@@ -91,6 +91,7 @@ var _last_think_render_msec: int = -1000
 const STREAM_RENDER_INTERVAL_MSEC := 65
 
 var thinking_level_option: OptionButton = null
+var context_window_option: OptionButton = null
 var custom_instructions_edit: TextEdit = null
 var show_tooltips_check: CheckBox = null
 var _show_input_tooltips: bool = true
@@ -259,6 +260,13 @@ func set_input_tooltips_enabled(enabled: bool) -> void:
 	if is_instance_valid(attach_button):
 		attach_button.tooltip_text = _default_attach_tooltip if enabled else ""
 	_update_send_button_state()
+
+
+func set_context_window(window_size: int) -> void:
+	if _llm_client and _llm_client.has_method("set_context_window"):
+		_llm_client.set_context_window(window_size)
+	if _usage_stats:
+		_usage_stats.refresh()
 
 
 func set_timestamps_enabled(enabled: bool) -> void:

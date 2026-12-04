@@ -164,14 +164,16 @@ func clear_all_threads() -> void:
 	_create_thread_internal(DEFAULT_TITLE, [], true)
 
 
-static func get_api_history(history: Array[Dictionary]) -> Array[Dictionary]:
-	if history.size() <= MAX_API_CONTEXT_MESSAGES:
+static func get_api_history(history: Array[Dictionary], window_size: int = MAX_API_CONTEXT_MESSAGES) -> Array[Dictionary]:
+	var cap := clampi(window_size, 2, MAX_SAVED_MESSAGES)
+	if history.size() <= cap:
 		return history
-	return history.slice(history.size() - MAX_API_CONTEXT_MESSAGES)
+	return history.slice(history.size() - cap)
 
 
-static func get_context_stats(history: Array[Dictionary]) -> Dictionary:
-	var api_slice := get_api_history(history)
+static func get_context_stats(history: Array[Dictionary], window_size: int = MAX_API_CONTEXT_MESSAGES) -> Dictionary:
+	var cap := clampi(window_size, 2, MAX_SAVED_MESSAGES)
+	var api_slice := get_api_history(history, cap)
 	var api_chars := 0
 	for msg in api_slice:
 		api_chars += str(msg.get("content", "")).length()
@@ -179,7 +181,7 @@ static func get_context_stats(history: Array[Dictionary]) -> Dictionary:
 		"messages": history.size(),
 		"max_messages": MAX_SAVED_MESSAGES,
 		"api_messages": api_slice.size(),
-		"api_max": MAX_API_CONTEXT_MESSAGES,
+		"api_max": cap,
 		"chars": api_chars,
 		"est_tokens": int(ceili(float(api_chars) / 4.0))
 	}
