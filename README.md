@@ -32,7 +32,7 @@
 - **📊 Session Token Usage Stats:** Track normalized per-turn and cumulative session token usage across all providers plus active chat history context estimates from the dock header.
 - **🧠 Thinking / Reasoning Level:** Configure reasoning effort (`Default`, `Off / Minimal`, `Low`, `Medium`, `High`) in Settings for Gemini, OpenAI reasoning models, Claude, and Ollama.
 - **⌨️ Editor Command Palette:** Press `Ctrl+Shift+P` inside Godot for quick actions (`LittleHelper: Focus Dock`, `LittleHelper: Open Settings`, `LittleHelper: Check for Updates`).
-- **💾 Persistent Chat Sessions:** Chat history (including timestamps, thinking traces, and tool summaries) persists automatically across editor restarts in `user://little_helper_chat_history.json`.
+- **💾 Multi-Thread Chat Sessions:** Save up to 20 named chat threads under `user://little_helper/threads/` (`+` New Chat, header switcher, rename/delete, 60 saved messages/thread) while sending a lean 8-message API context window to minimize token usage.
 - **⚡ Slash Commands:** Quick editor shortcuts with autocompletion (`/selected`, `/select`, `/tree`, `/inspect`, `/tools`, `/doc`, `/script`, `/save`, `/open`, `/remove`, `/run`, `/stop`, `/logs`, `/setting`, `/eval`, `/clear`).
 - **🔒 Secure Credentials:** API keys are stored exclusively in `user://little_helper/settings.cfg`—never in `res://` or source control.
 - **📦 Zero External Dependencies:** In-engine streaming and chat use Godot's native `HTTPClient` / `HTTPRequest`. The MCP bridge uses standard Node.js built-ins (`net`, `readline`). No `npm install` or third-party packages required.

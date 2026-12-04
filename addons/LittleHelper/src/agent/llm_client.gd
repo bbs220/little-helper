@@ -11,8 +11,8 @@ signal tool_confirmation_requested(call_id: String, tool_name: String, args: Dic
 signal request_failed(error_message: String)
 signal status_changed(is_busy: bool, message: String)
 signal usage_updated(last_usage: Dictionary, session_usage: Dictionary)
+signal thread_changed(thread_id: String, title: String)
 
-const HISTORY_FILE_PATH := "user://little_helper_chat_history.json"
 const ChatHistoryStore = preload("res://addons/LittleHelper/src/agent/chat_history_store.gd")
 const ProviderCodec = preload("res://addons/LittleHelper/src/agent/provider_codec.gd")
 const StreamTransport = preload("res://addons/LittleHelper/src/agent/stream_transport.gd")
@@ -22,6 +22,7 @@ const TurnCheckpoints = preload("res://addons/LittleHelper/src/agent/turn_checkp
 const MAX_TOOL_ITERATIONS := 8
 
 var _transport = null
+var _history_store = ChatHistoryStore.new()
 var _history: Array[Dictionary] = [] # Array of {"role": "user"|"assistant", "content": "..."}
 var _current_provider: int = 0
 var _cancelled: bool = false
@@ -90,19 +91,78 @@ func get_history() -> Array[Dictionary]:
 
 
 func load_history() -> Array[Dictionary]:
-	_history = ChatHistoryStore.load_history(HISTORY_FILE_PATH)
+	_history = _history_store.load_active_history()
+	thread_changed.emit(_history_store.get_active_thread_id(), _history_store.get_active_thread_title())
 	return _history
 
 
 func save_history() -> void:
-	ChatHistoryStore.save_history(_history, HISTORY_FILE_PATH)
+	_history_store.save_active_history(_history)
+	thread_changed.emit(_history_store.get_active_thread_id(), _history_store.get_active_thread_title())
 
 
 func clear_history() -> void:
 	_history.clear()
 	_last_thinking = ""
 	_last_tool_summaries.clear()
-	ChatHistoryStore.clear_history_file(HISTORY_FILE_PATH)
+	_history_store.clear_active_thread()
+	thread_changed.emit(_history_store.get_active_thread_id(), _history_store.get_active_thread_title())
+
+
+func clear_all_threads() -> void:
+	_history.clear()
+	_last_thinking = ""
+	_last_tool_summaries.clear()
+	_last_checkpoint_id = -1
+	_history_store.clear_all_threads()
+	thread_changed.emit(_history_store.get_active_thread_id(), _history_store.get_active_thread_title())
+
+
+func list_threads() -> Array[Dictionary]:
+	return _history_store.list_threads()
+
+
+func get_active_thread_id() -> String:
+	return _history_store.get_active_thread_id()
+
+
+func get_active_thread_title() -> String:
+	return _history_store.get_active_thread_title()
+
+
+func create_thread(title: String = "New Chat") -> String:
+	var tid: String = _history_store.create_thread(title)
+	_history = _history_store.load_active_history()
+	_last_thinking = ""
+	_last_tool_summaries.clear()
+	_last_checkpoint_id = -1
+	thread_changed.emit(tid, _history_store.get_active_thread_title())
+	return tid
+
+
+func switch_thread(thread_id: String) -> Array[Dictionary]:
+	_history = _history_store.switch_thread(thread_id)
+	_last_thinking = ""
+	_last_tool_summaries.clear()
+	_last_checkpoint_id = -1
+	thread_changed.emit(_history_store.get_active_thread_id(), _history_store.get_active_thread_title())
+	return _history
+
+
+func rename_thread(thread_id: String, new_title: String) -> bool:
+	var ok: bool = _history_store.rename_thread(thread_id, new_title)
+	if ok:
+		thread_changed.emit(_history_store.get_active_thread_id(), _history_store.get_active_thread_title())
+	return ok
+
+
+func delete_thread(thread_id: String) -> Array[Dictionary]:
+	_history = _history_store.delete_thread(thread_id)
+	_last_thinking = ""
+	_last_tool_summaries.clear()
+	_last_checkpoint_id = -1
+	thread_changed.emit(_history_store.get_active_thread_id(), _history_store.get_active_thread_title())
+	return _history
 
 
 func get_history_count() -> int:
@@ -149,8 +209,8 @@ func send_chat(user_prompt: String) -> void:
 		"content": user_prompt,
 		"timestamp": int(Time.get_unix_time_from_system()),
 	})
-	if _history.size() > 10:
-		_history = _history.slice(_history.size() - 10)
+	if _history.size() > ChatHistoryStore.MAX_SAVED_MESSAGES:
+		_history = _history.slice(_history.size() - ChatHistoryStore.MAX_SAVED_MESSAGES)
 	save_history()
 
 	_agent_sys_prompt = ProviderCodec.build_system_prompt(_agent_settings, _agent_tools_enabled)
@@ -166,6 +226,7 @@ func _dispatch_agent_iteration() -> void:
 	var endpoint: String = str(_agent_settings.get("endpoint", "")).strip_edges()
 	var temperature: float = float(_agent_settings.get("temperature", 0.7))
 	var thinking_level: int = int(_agent_settings.get("thinking_level", 0))
+	var api_history: Array[Dictionary] = ChatHistoryStore.get_api_history(_history)
 
 	var headers: PackedStringArray = []
 	var body_dict: Dictionary = {}
@@ -180,7 +241,7 @@ func _dispatch_agent_iteration() -> void:
 				url = "https://api.openai.com/v1/chat/completions" if provider == 0 else "https://api.deepseek.com/v1/chat/completions"
 			body_dict = {
 				"model": model,
-				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
+				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, api_history, _agent_steps),
 				"temperature": temperature,
 				"stream": true
 			}
@@ -196,7 +257,7 @@ func _dispatch_agent_iteration() -> void:
 			body_dict = {
 				"model": model,
 				"system": _agent_sys_prompt,
-				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
+				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, api_history, _agent_steps),
 				"max_tokens": 2048,
 				"temperature": temperature,
 				"stream": true
@@ -218,7 +279,7 @@ func _dispatch_agent_iteration() -> void:
 					url += ("&key=" if url.contains("?") else "?key=") + api_key
 			body_dict = {
 				"systemInstruction": {"parts": [{"text": _agent_sys_prompt}]},
-				"contents": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
+				"contents": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, api_history, _agent_steps),
 				"generationConfig": {"temperature": temperature}
 			}
 
@@ -228,7 +289,7 @@ func _dispatch_agent_iteration() -> void:
 				url = "http://localhost:11434/api/chat"
 			body_dict = {
 				"model": model,
-				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, _history, _agent_steps),
+				"messages": ToolAgent.build_provider_messages(provider, url, _agent_sys_prompt, api_history, _agent_steps),
 				"stream": true
 			}
 			if url.ends_with("/api/chat"):

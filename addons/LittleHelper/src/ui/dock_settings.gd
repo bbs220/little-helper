@@ -67,6 +67,7 @@ var _dock: Control = null
 var _tween: Tween = null
 var _api_key_link: LinkButton = null
 var _api_key_url: String = ""
+var _clear_all_dialog: ConfirmationDialog = null
 
 
 func _init(dock: Control) -> void:
@@ -205,6 +206,31 @@ func _setup_thinking_and_instructions_ui() -> void:
 	_dock.show_tooltips_check.button_pressed = true
 	_dock.show_tooltips_check.toggled.connect(func(pressed: bool): _dock.set_input_tooltips_enabled(pressed))
 	prefs_box.add_child(_dock.show_tooltips_check)
+
+	var clear_all_btn := Button.new()
+	clear_all_btn.name = "ClearAllChatsBtn"
+	clear_all_btn.text = "Clear All Saved Chats..."
+	clear_all_btn.tooltip_text = "Permanently delete all saved chat threads for this project"
+	clear_all_btn.add_theme_color_override("font_color", Color(1.0, 0.58, 0.58, 0.95))
+	clear_all_btn.add_theme_color_override("font_hover_color", Color(1.0, 0.78, 0.78, 1.0))
+	clear_all_btn.pressed.connect(_on_clear_all_chats_pressed)
+	prefs_box.add_child(clear_all_btn)
+
+
+func _on_clear_all_chats_pressed() -> void:
+	if not is_instance_valid(_clear_all_dialog):
+		_clear_all_dialog = ConfirmationDialog.new()
+		_clear_all_dialog.name = "ClearAllChatsDialog"
+		_clear_all_dialog.title = "Clear All Saved Chats?"
+		_clear_all_dialog.ok_button_text = "Delete All Chats"
+		_clear_all_dialog.confirmed.connect(func():
+			if is_instance_valid(_dock) and _dock.has_method("clear_all_chat_threads"):
+				_dock.clear_all_chat_threads()
+		)
+		if is_instance_valid(_dock):
+			_dock.add_child(_clear_all_dialog)
+	_clear_all_dialog.dialog_text = "This will permanently delete all saved chat threads for this project.\nThis action cannot be undone."
+	_clear_all_dialog.popup_centered()
 
 
 func _make_section_card(title_text: String) -> Dictionary:
