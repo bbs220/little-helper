@@ -12,7 +12,6 @@ signal request_failed(error_message: String)
 signal status_changed(is_busy: bool, message: String)
 signal usage_updated(last_usage: Dictionary, session_usage: Dictionary)
 
-const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
 const HISTORY_FILE_PATH := "user://little_helper_chat_history.json"
 const ChatHistoryStore = preload("res://addons/LittleHelper/src/agent/chat_history_store.gd")
 const ProviderCodec = preload("res://addons/LittleHelper/src/agent/provider_codec.gd")
@@ -122,7 +121,7 @@ func truncate_history(new_size: int) -> void:
 
 func send_chat(user_prompt: String) -> void:
 	_ensure_transport()
-	var settings := ProviderCodec.load_settings(SETTINGS_FILE_PATH)
+	var settings := ProviderCodec.load_settings()
 	var provider: int = int(settings.get("provider", 0))
 	_current_provider = provider
 	var api_key: String = str(settings.get("api_key", "")).strip_edges()

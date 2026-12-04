@@ -3,8 +3,8 @@ extends RefCounted
 
 ## Manages the LittleHelper Settings drawer UI, ConfigFile persistence, provider presets, and MCP snippet.
 
-const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
 const DockTheme = preload("res://addons/LittleHelper/src/ui/dock_theme.gd")
+const SettingsStore = preload("res://addons/LittleHelper/src/core/settings_store.gd")
 
 const _PROVIDER_CONFIGS := {
 	0: {
@@ -267,7 +267,7 @@ func on_provider_selected(index: int, update_defaults: bool = true) -> void:
 
 func load_settings() -> void:
 	var config := ConfigFile.new()
-	if config.load(SETTINGS_FILE_PATH) == OK:
+	if config.load(SettingsStore.ensure_settings_path()) == OK:
 		var mode: int = int(config.get_value("general", "mode", 0))
 		if mode != 0 and mode != 1:
 			mode = 0 # Migrate legacy Dual Mode -> In-Engine Chat
@@ -388,7 +388,7 @@ func save_settings() -> void:
 	config.set_value("bridge", "enabled", _dock.mode_option.selected == 1)
 	config.set_value("bridge", "port", int(_dock.mcp_port_input.text.strip_edges()))
 	
-	var err := config.save(SETTINGS_FILE_PATH)
+	var err := config.save(SettingsStore.ensure_settings_path())
 	if err == OK:
 		_dock.save_status_label.text = "Saved!"
 		_dock.save_status_label.modulate = Color(0.4, 1.0, 0.4)

@@ -4,12 +4,13 @@ extends RefCounted
 ## Provider configuration, request thinking payloads, and non-streaming response/usage codecs.
 
 const StreamParser = preload("res://addons/LittleHelper/src/agent/stream_parser.gd")
-const SETTINGS_FILE_PATH := "user://little_helper_settings.cfg"
+const SettingsStore = preload("res://addons/LittleHelper/src/core/settings_store.gd")
 
 
-static func load_settings(path: String = SETTINGS_FILE_PATH) -> Dictionary:
+static func load_settings(path: String = "") -> Dictionary:
+	var resolved_path := path if not path.is_empty() else SettingsStore.ensure_settings_path()
 	var cfg := ConfigFile.new()
-	var err := cfg.load(path)
+	var err := cfg.load(resolved_path)
 	if err == OK:
 		return {
 			"provider": int(cfg.get_value("llm", "provider", 0)),
