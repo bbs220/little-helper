@@ -32,7 +32,7 @@
 - **📊 Session Token Usage Stats:** Track normalized per-turn and cumulative session token usage across all providers plus active chat history context estimates from the dock header.
 - **🧠 Thinking / Reasoning Level:** Configure reasoning effort (`Default`, `Off / Minimal`, `Low`, `Medium`, `High`) in Settings for Gemini, OpenAI reasoning models, Claude, and Ollama.
 - **⌨️ Editor Command Palette:** Press `Ctrl+Shift+P` inside Godot for quick actions (`LittleHelper: Focus Dock`, `LittleHelper: Open Settings`, `LittleHelper: Check for Updates`).
-- **💾 Multi-Thread Chat Sessions:** Save up to 20 named chat threads under `user://little_helper/threads/` (`+` New Chat, header switcher, rename/delete, 60 saved messages/thread) while sending a lean 8-message API context window to minimize token usage.
+- **💾 Multi-Thread Chat Sessions:** Save up to 20 named chat threads under `user://little_helper/threads/` (`+` New Chat, header switcher, rename/delete, 60 saved messages/thread, plus `Clear All Saved Chats...` in Settings) with a configurable API context window (4/8/12/16 messages, default 8) to minimize token usage.
 - **⚡ Slash Commands:** Quick editor shortcuts with autocompletion (`/selected`, `/select`, `/tree`, `/inspect`, `/tools`, `/doc`, `/script`, `/save`, `/open`, `/remove`, `/run`, `/stop`, `/logs`, `/setting`, `/eval`, `/clear`).
 - **🔒 Secure Credentials:** API keys are stored exclusively in `user://little_helper/settings.cfg`—never in `res://` or source control.
 - **📦 Zero External Dependencies:** In-engine streaming and chat use Godot's native `HTTPClient` / `HTTPRequest`. The MCP bridge uses standard Node.js built-ins (`net`, `readline`). No `npm install` or third-party packages required.
@@ -43,7 +43,7 @@
 
 | Slash Commands & Chat Dock | Context Mentions (`@`) | Settings & 1-Click Updater |
 | :---: | :---: | :---: |
-| ![LittleHelper Chat & Commands](images/commands.webp) | ![LittleHelper Context Mentions](images/actions.webp) | ![LittleHelper Settings & Updater](images/settings.webp) |
+| ![LittleHelper Chat & Commands](images/webp/commands.webp) | ![LittleHelper Context Mentions](images/webp/actions.webp) | ![LittleHelper Settings & Updater](images/webp/settings.webp) |
 
 ---
 
