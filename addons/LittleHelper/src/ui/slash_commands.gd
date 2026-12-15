@@ -6,6 +6,20 @@ extends RefCounted
 const ToolRegistry = preload("res://addons/LittleHelper/src/core/tool_registry.gd")
 const Utils = preload("res://addons/LittleHelper/src/tools/tool_utils.gd")
 
+const BROWSE_MENTION: Dictionary = {
+	"name": "@Browse...",
+	"desc": "Pick a project file via file dialog",
+	"usage": "@Browse..."
+}
+const READABLE_FILE_EXTS: Array[String] = [
+	"gd", "tscn", "tres", "json", "cfg", "txt", "md", "csv", "gdshader", "shader", "godot", "cs"
+]
+const FILE_CACHE_TTL_MSEC := 5000
+const MAX_SCAN_FILES := 600
+
+static var _cached_project_files: Array[String] = []
+static var _cached_files_msec: int = -100000
+
 const CONTEXT_MENTIONS: Array[Dictionary] = [
 	{"name": "@script", "desc": "Active GDScript in Godot Script Editor", "usage": "@script"},
 	{"name": "@node", "desc": "Selected node in scene tree & inspector", "usage": "@node"},
@@ -217,7 +231,7 @@ static func gather_prompt_context(prompt_text: String) -> String:
 			var file_path := m.get_string()
 			if FileAccess.file_exists(file_path):
 				var ext := file_path.get_extension().to_lower()
-				if ["gd", "tscn", "tres", "json", "cfg", "txt", "md", "csv"].has(ext):
+				if READABLE_FILE_EXTS.has(ext):
 					var fa := FileAccess.open(file_path, FileAccess.READ)
 					if fa:
 						var content := fa.get_as_text()
@@ -229,3 +243,137 @@ static func gather_prompt_context(prompt_text: String) -> String:
 	if parts.is_empty():
 		return ""
 	return "\n\n[Active Editor Context]\n" + "\n\n".join(parts)
+
+
+static func invalidate_file_cache() -> void:
+	_cached_files_msec = -100000
+	_cached_project_files.clear()
+
+
+static func get_mention_matches(current_word: String, max_file_results: int = 10) -> Array[Dictionary]:
+	var query := current_word.to_lower().strip_edges()
+	var matches: Array[Dictionary] = []
+	for item in CONTEXT_MENTIONS:
+		if query == "@" or str(item["name"]).to_lower().begins_with(query):
+			matches.append(item)
+	
+	var raw_q := query.substr(1) if query.begins_with("@") else query
+	if raw_q == "" or "browse".begins_with(raw_q) or "file".begins_with(raw_q):
+		matches.append(BROWSE_MENTION)
+	
+	if not raw_q.is_empty():
+		var file_query := "" if ("file".begins_with(raw_q) or raw_q == "files") else raw_q
+		if file_query.begins_with("file:"):
+			file_query = file_query.substr(5)
+		var file_matches := find_project_files(file_query, max_file_results)
+		for f_item in file_matches:
+			matches.append(f_item)
+	
+	return matches
+
+
+static func find_project_files(query: String, max_results: int = 10) -> Array[Dictionary]:
+	var q := query.to_lower().strip_edges()
+	var files := _get_project_files()
+	var scored: Array[Dictionary] = []
+	for path in files:
+		var score := _score_file_match(path, q)
+		if score > 0:
+			var fname := path.get_file()
+			var parent_dir := path.get_base_dir()
+			scored.append({
+				"score": score,
+				"item": {
+					"name": path,
+					"display": fname,
+					"desc": parent_dir,
+					"usage": path,
+				}
+			})
+	
+	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var sa: int = int(a["score"])
+		var sb: int = int(b["score"])
+		if sa != sb:
+			return sa > sb
+		return str(a["item"]["name"]) < str(b["item"]["name"])
+	)
+	
+	var out: Array[Dictionary] = []
+	for i in range(mini(scored.size(), max_results)):
+		out.append(scored[i]["item"])
+	return out
+
+
+static func _score_file_match(path: String, lower_query: String) -> int:
+	var lower_path := path.to_lower()
+	var fname := path.get_file().to_lower()
+	var ext := fname.get_extension()
+	var ext_bonus := 15 if (ext == "gd" or ext == "tscn") else 0
+	if lower_query.is_empty():
+		return 100 + ext_bonus
+	if fname == lower_query:
+		return 1000 + ext_bonus
+	if fname.begins_with(lower_query):
+		return 700 + ext_bonus
+	if fname.contains(lower_query):
+		return 500 + ext_bonus
+	var clean_rel := lower_path.trim_prefix("res://")
+	if clean_rel.contains(lower_query):
+		return 300 + ext_bonus
+	if _is_subsequence(lower_query, fname):
+		return 180 + ext_bonus
+	if _is_subsequence(lower_query, clean_rel):
+		return 100 + ext_bonus
+	return 0
+
+
+static func _is_subsequence(needle: String, haystack: String) -> bool:
+	if needle.is_empty():
+		return true
+	if needle.length() > haystack.length():
+		return false
+	var ni := 0
+	for hi in range(haystack.length()):
+		if haystack.unicode_at(hi) == needle.unicode_at(ni):
+			ni += 1
+			if ni >= needle.length():
+				return true
+	return false
+
+
+static func _get_project_files() -> Array[String]:
+	var now_msec := Time.get_ticks_msec()
+	if not _cached_project_files.is_empty() and (now_msec - _cached_files_msec) < FILE_CACHE_TTL_MSEC:
+		return _cached_project_files
+	var found: Array[String] = []
+	_scan_dir_recursive("res://", found)
+	found.sort()
+	_cached_project_files = found
+	_cached_files_msec = now_msec
+	return found
+
+
+static func _scan_dir_recursive(dir_path: String, out: Array[String]) -> void:
+	if out.size() >= MAX_SCAN_FILES:
+		return
+	var da := DirAccess.open(dir_path)
+	if not da:
+		return
+	da.list_dir_begin()
+	var entry := da.get_next()
+	while not entry.is_empty():
+		if out.size() >= MAX_SCAN_FILES:
+			break
+		if not entry.begins_with("."):
+			var full := dir_path.path_join(entry)
+			if da.current_is_dir():
+				_scan_dir_recursive(full, out)
+			else:
+				var lower_entry := entry.to_lower()
+				if not lower_entry.ends_with(".uid") and not lower_entry.ends_with(".import"):
+					var ext := lower_entry.get_extension()
+					if READABLE_FILE_EXTS.has(ext):
+						out.append(full)
+		entry = da.get_next()
+	da.list_dir_end()

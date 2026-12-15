@@ -106,17 +106,22 @@ metadata/_edit_lock_ = true
 [node name="HeaderBox" type="HBoxContainer" parent="VBoxContainer" unique_id=681410847]
 layout_mode = 2
 size_flags_horizontal = 17
+theme_override_constants/separation = 6
 metadata/_edit_lock_ = true
 
 [node name="SettingsButton" type="Button" parent="VBoxContainer/HeaderBox" unique_id=1849182012]
+custom_minimum_size = Vector2(28, 28)
 layout_mode = 2
+size_flags_vertical = 4
 tooltip_text = "Settings"
 icon = SubResource("ImageTexture_c088l")
 flat = true
+icon_alignment = 1
 metadata/_edit_lock_ = true
 
 [node name="StatusBox" type="HBoxContainer" parent="VBoxContainer/HeaderBox" unique_id=1237009162]
 layout_mode = 2
+size_flags_vertical = 4
 theme_override_constants/separation = 6
 metadata/_edit_lock_ = true
 
@@ -140,18 +145,26 @@ size_flags_horizontal = 3
 metadata/_edit_lock_ = true
 
 [node name="ClearButton" type="Button" parent="VBoxContainer/HeaderBox" unique_id=1555812603]
+custom_minimum_size = Vector2(28, 28)
 layout_mode = 2
-text = "Clear"
+size_flags_vertical = 4
+tooltip_text = "Clear current chat thread"
 icon = SubResource("ImageTexture_utd0q")
+flat = true
+icon_alignment = 1
 metadata/_edit_lock_ = true
 
-[node name="ChatHistory" type="RichTextLabel" parent="VBoxContainer" unique_id=593501875]
+[node name="ChatScroll" type="ScrollContainer" parent="VBoxContainer" unique_id=593501875]
 layout_mode = 2
-size_flags_horizontal = 17
-size_flags_vertical = 19
-focus_mode = 2
-bbcode_enabled = true
-selection_enabled = true
+size_flags_horizontal = 3
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+metadata/_edit_lock_ = true
+
+[node name="MessageList" type="VBoxContainer" parent="VBoxContainer/ChatScroll" unique_id=1942105571]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
 metadata/_edit_lock_ = true
 
 [node name="AutocompleteBox" type="PanelContainer" parent="VBoxContainer" unique_id=2049182371]
@@ -167,25 +180,42 @@ focus_mode = 0
 theme_override_styles/panel = SubResource("StyleBoxEmpty_k6p1g")
 metadata/_edit_lock_ = true
 
+[node name="ContextChipsBar" type="HFlowContainer" parent="VBoxContainer" unique_id=1892341011]
+visible = false
+layout_mode = 2
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 4
+metadata/_edit_lock_ = true
+
 [node name="InputBox" type="HBoxContainer" parent="VBoxContainer" unique_id=894434564]
 layout_mode = 2
+theme_override_constants/separation = 6
 metadata/_edit_lock_ = true
 
 [node name="AttachButton" type="Button" parent="VBoxContainer/InputBox" unique_id=1628394012]
+custom_minimum_size = Vector2(34, 34)
 layout_mode = 2
-tooltip_text = "Attach Context or Actions (@ / /)"
+size_flags_vertical = 8
+tooltip_text = "Attach Context (@) or Actions (/)"
 text = "+"
 flat = true
+icon_alignment = 1
 metadata/_edit_lock_ = true
 
-[node name="PromptInput" type="LineEdit" parent="VBoxContainer/InputBox" unique_id=872028880]
+[node name="PromptInput" type="TextEdit" parent="VBoxContainer/InputBox" unique_id=872028880]
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
+tooltip_text = "Enter: Send | Shift+Enter: Newline | Up/Down or Alt+Up/Down: Prompt history"
 placeholder_text = "Ask anything, @ to mention, / for actions"
+wrap_mode = 1
+scroll_fit_content_height = true
 metadata/_edit_lock_ = true
 
 [node name="SendButton" type="Button" parent="VBoxContainer/InputBox" unique_id=1450366983]
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
+size_flags_vertical = 8
 text = "Send"
 icon = SubResource("ImageTexture_jias5")
 metadata/_edit_lock_ = true
@@ -341,7 +371,7 @@ metadata/_edit_lock_ = true
 [node name="McpSection" type="VBoxContainer" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout" unique_id=987123460]
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 10
 metadata/_edit_lock_ = true
 
 [node name="McpPortBox" type="HBoxContainer" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123463]
@@ -372,7 +402,7 @@ autowrap_mode = 3
 metadata/_edit_lock_ = true
 
 [node name="McpSnippet" type="TextEdit" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123468]
-custom_minimum_size = Vector2(0, 95)
+custom_minimum_size = Vector2(0, 220)
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBoxFlat_537yw")
 theme_override_styles/read_only = SubResource("StyleBoxFlat_537yw")
@@ -391,7 +421,7 @@ text = "{
 }"
 editable = false
 wrap_mode = 1
-scroll_vertical = 9.925925925925926
+scroll_fit_content_height = true
 metadata/_edit_lock_ = true
 
 [node name="CopyConfigButton" type="Button" parent="SettingsOverlay/SettingsPanel/SettingsLayout/SettingsScroll/FormLayout/McpSection" unique_id=987123470]

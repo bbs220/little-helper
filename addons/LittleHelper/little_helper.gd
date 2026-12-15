@@ -3,6 +3,7 @@ extends EditorPlugin
 
 const DOCK_SCENE_PATH := "res://addons/LittleHelper/src/ui/little_helper_dock.tscn"
 const BridgeServer = preload("res://addons/LittleHelper/src/core/bridge_server.gd")
+const SettingsStore = preload("res://addons/LittleHelper/src/core/settings_store.gd")
 
 var dock_instance: Control = null
 var bridge_server_instance: Node = null
@@ -95,7 +96,7 @@ func _unmount_dock() -> void:
 
 func _start_bridge_server() -> void:
 	var cfg := ConfigFile.new()
-	var err := cfg.load("user://little_helper_settings.cfg")
+	var err := cfg.load(SettingsStore.ensure_settings_path())
 	var mode := 0
 	var port := 9099
 	if err == OK:
@@ -161,7 +162,7 @@ func _focus_dock_tab() -> void:
 func _cmd_focus_dock() -> void:
 	if is_instance_valid(dock_instance):
 		_focus_dock_tab()
-		var prompt: LineEdit = dock_instance.get_node_or_null("VBoxContainer/InputBox/PromptInput")
+		var prompt: Control = dock_instance.get_node_or_null("VBoxContainer/InputBox/PromptInput")
 		if prompt:
 			prompt.call_deferred("grab_focus")
 

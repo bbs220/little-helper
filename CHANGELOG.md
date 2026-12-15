@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-12-15
+
+### ✨ Added
+- **Multi-Line Prompt Box & Request Cancel**: Upgraded the dock prompt input to an auto-expanding multi-line `TextEdit` (`Enter` to send, `Shift+Enter` for newline) and turned `Send` into a `Stop` button while requests are active.
+- **Prompt History Recall**: Cycle through previously sent prompts using `Up`/`Down` on an empty prompt (or `Alt+Up`/`Alt+Down` anytime) while preserving your active draft.
+- **Per-Message Actions (`Retry`, `Copy`, `Edit`)**: Added clickable message actions underneath chat turns, including a `Retry` action (with `circle_arrow.svg`) on replies, errors, and cancelled requests that regenerates without duplicating chat history, plus `Copy` and user-turn `Edit`.
+- **Prompt Tooltip Toggle**: Added a `Show prompt keyboard shortcut tooltips` checkbox under In-Engine Settings so users can hide hover tooltips on the prompt box and input controls while typing.
+- **Markdown-to-BBCode Renderer & Native Code Cards**: Added `markdown_renderer.gd` and native Godot Editor `CodeEdit` cards (`CodeHighlighter` + editor theme colors + header `Copy` / `Apply` / `Save` toolbar) so AI responses render clean headings, lists, inline code, links, and syntax-highlighted code blocks instead of raw Markdown or ragged `[bgcolor]` boxes.
+- **Message Timestamps & Visibility Toggle**: Added inline relative timestamps (`2s ago`, `4m ago`, `5h ago`, `2d ago`) beside both User and AI action icons with desktop hover tooltips, mobile-friendly tap-to-toggle full date/time (`December 2nd at 3:30 PM`), persistent unix timestamps in chat history, and a `Show message timestamps` toggle in In-Engine Settings.
+- **Empty-State Starter Prompts**: Added clickable wrapping starter chips (`Explain @script`, `Inspect @tree`, `Check @logs`, `/help`) under the greeting message that auto-hide once chatting begins.
+- **Removable Context Chips Bar**: Added a wrapping `ContextChipsBar` above `PromptInput` for `+` menu context/file attachments (`@script`, `@node`, `@tree`, `@docs`, `@logs`, project files) with one-click remove buttons, automatic context injection on send, and chip restoration on `[Edit]`.
+- **Token-by-Token Streaming Responses**: Added zero-dependency `HTTPClient` + `StreamParser` (`stream_parser.gd`) SSE/NDJSON streaming across OpenAI, Anthropic, Gemini (`:streamGenerateContent?alt=sse`), DeepSeek, Ollama, and Custom endpoints, updating the active `LittleHelper` bubble live and promoting completed replies into full native code cards (with partial-reply preservation on Stop and automatic fallback for non-streaming `application/json` endpoints).
+- **Inline Wave-Dots Thinking Indicator & Clean AI Bubbles**: Moved active thinking out of the top `HeaderBox` into a compact inline AI bubble with 3 animated wave ellipsis dots (`• • •`) that seamlessly expands into streamed output on the first token, and replaced per-bubble `LittleHelper` headers with the `LittleHelper` mascot icon and title in the top dock header.
+- **`@` Project File Search Autocomplete**: Typing `@` queries (e.g. `@player` or `@file`) now fuzzy-searches `res://` project source/scene/config files (skipping hidden dot-dirs, `.uid`, and `.import`), includes `@Browse...`, and attaches selected files straight into `ContextChipsBar`.
+- **Collapsible Thinking Block**: Extracted exposed model reasoning (`reasoning_content`/`reasoning`, Anthropic `thinking_delta`, Gemini `part.thought` with `includeThoughts: true`, Ollama `message.thinking`, and split `<think>...</think>` tags) into a streaming thinking section inside `AiBubble` that auto-collapses into a toggleable `▸ Thinking` block and persists across history reloads.
+- **In-Engine Agent Tool Calling**: Added `ToolAgent` (`tool_agent.gd`) and multi-turn tool calling inside `LittleHelperLLMClient` wired to all 25 `LittleHelperToolRegistry` tools across OpenAI, Anthropic, Gemini, DeepSeek, Ollama, and Custom endpoints, with automatic execution for read/inspect tools, inline `Allow` / `Allow All` / `Deny` confirmation cards for mutating/code-exec tools, collapsible `Tools` activity logs inside `AiBubble`, HTTP 400 fallback for non-tool models, and an `Enable agent tool calling` toggle in Settings.
+- **Project-Wide Text Search (`search_project`)**: Added a safe read-only `ToolRegistry` tool for both In-Engine Agent and MCP Bridge to search text or regex patterns across `.gd`, `.tscn`, `.tres`, and config files under `res://` (skipping `.godot/`, `.uid`, `.import`).
+- **Multi-File Script Turn Checkpoints & Revert**: Snapshots pre-edit contents whenever `write_script` or `patch_script` runs during an agent turn, adding a 1-click `Revert Turn (N)` button in chat to restore modified scripts and remove newly created scripts alongside Godot's scene `UndoRedo`.
+- **Multiple Saved Chat Threads & Configurable Context Window**: Added persistent multi-thread sessions under `user://little_helper/threads/` (up to `20` auto-titled threads, `60` saved messages per thread, header switcher dropdown + `+` New Chat + rename/delete) with a configurable `LLM Context Window` (`4`/`8`/`12`/`16` messages, default `8`) and a `Clear All Saved Chats...` confirmation action in Settings; auto-migrates legacy `user://little_helper_chat_history.json` and `user://little_helper_settings.cfg` into `user://little_helper/`.
+
+### 🔧 Changed
+- **Chat Bubble Layout (Right User / Left AI)**: Replaced the flat single-stream `ChatHistory` label with a `ScrollContainer` (`ChatScroll`) and `MessageList` using subtle Godot-themed right-aligned User bubbles, left-aligned LittleHelper bubbles, compact centered notices, and ghost icon-only message actions (`Edit`, `Retry`, `Copy`), plus deepened recessed `ChatScroll` / `SettingsScroll` backgrounds contrasted against elevated composer and Settings inputs.
+- **`[Apply to Script]` Diff Guard & Revert**: Clicking `[Apply to Script]` now opens a confirmation diff preview (`+added` / `-removed` lines, partial-snippet warning) before modifying the open script, syncs the Script Editor buffer, and includes a 1-click `[Revert]` link in chat.
+- **Clean-Replace Auto-Updater**: `plugin_updater.gd` now validates ZIP contents before extraction and prunes obsolete/deleted files and empty directories inside `addons/LittleHelper/` (preserving active `.uid`/`.import` sidecars).
+- **Version & Metadata Sync**: Bumped version to `1.3.0` and made `demo.gd` and `mcp_bridge.js` read the version dynamically from `plugin.cfg` so release metadata stays in sync automatically.
+
+---
+
 ## [1.2.0] - 2026-12-01
 
 ### 🚀 Highlights
