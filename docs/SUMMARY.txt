@@ -1,0 +1,1 @@
+LittleHelper is a zero-dependency in-engine AI assistant and Model Context Protocol (MCP) bridge for Godot 4. Stream responses and run 25 live engine tools directly inside the editor with Undo/Redo and multi-file turn revert, or connect external AI coding agents like Antigravity, Cursor, and Claude Desktop.
