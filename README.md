@@ -3,7 +3,7 @@
 <p align="center">
   <img src="addons/LittleHelper/icon.svg" width="96" height="96" alt="LittleHelper Icon" />
   <br>
-  <strong>In-Engine AI Copilot & Model Context Protocol (MCP) Bridge for Godot 4</strong>
+  <strong>In-Engine AI Assistant & Model Context Protocol (MCP) Bridge for Godot 4</strong>
   <br><br>
   <a href="https://github.com/bbs220/little-helper/actions/workflows/release.yml"><img src="https://github.com/bbs220/little-helper/actions/workflows/release.yml/badge.svg" alt="Package & Release Addon ZIP" /></a>
   <a href="https://github.com/bbs220/little-helper/releases/latest"><img src="https://img.shields.io/github/v/release/bbs220/little-helper?color=478cbf&label=Release" alt="Release" /></a>
