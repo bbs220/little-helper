@@ -57,7 +57,7 @@ metadata/_edit_lock_ = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.8, 1, 1)
 theme_override_font_sizes/font_size = 14
-text = "In-Engine AI Copilot & Model Context Protocol (MCP) Bridge"
+text = "In-Engine AI Assistant & Model Context Protocol (MCP) Bridge"
 horizontal_alignment = 1
 metadata/_edit_lock_ = true
 
